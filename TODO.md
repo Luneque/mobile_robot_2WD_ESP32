@@ -60,6 +60,11 @@ Legenda de prioridade: **[P1]** bloqueia ou degrada a operação · **[P2]** qua
    - A alavanca a testar é a rampa de desaceleração do pivô (`VELOCIDADE_GIRO_RPM` / `VELOCIDADE_MIN_PIVO_RPM`), não a antecipação.
    - **Regra operacional:** nunca rodar teste de solo imediatamente após gravar firmware — o robô fica suspenso, o corpo não gira e o pivô cai no fallback de ticks (yaw ~0°). Esperar confirmação de que foi colocado no solo.
 
+17. **[P2] Perfil de velocidade em S-Curve (jerk-limited) em vez de rampa trapezoidal.**
+   - O resíduo angular de ~2° por pivô vem da rampa de desaceleração; suavizar a aceleração/desaceleração reduz o *jerk* e o escorregamento na partida/parada, atacando a causa em vez do sintoma.
+   - Substituir a rampa linear por curva em S nos perfis de reta e pivô (`calcularRPMTrapezoidalCurva` e `RAMPA_ACEL_DIST_MM` / `RAMPA_DESACEL_DIST_MM`).
+   - **Cuidado:** testar um ajuste por vez, no solo, com quadrado pequeno; o impacto é dependente de carga/piso, então bancada com bateria fraca não valida. Não alterar antecipações no mesmo teste.
+
 4. ~~**Dashboard depende de internet (Chart.js via CDN).**~~ **ATENDIDO (17/11/2026).**
    - O Chart.js 4.5.1 (UMD min) passou a ser servido pelo próprio ESP32 em `/chartjs.min.js`; o dashboard não depende mais de CDN nem de upstream do AP.
    - Ativo: `chartjs_asset.h` + `chartjs_asset.cpp` (gerados por `ferramentas/gerar_chartjs_asset.py`), com o pacote **gzip** (70,8 KB em vez de 208 KB) em PROGMEM; a rota responde `Content-Type: application/javascript` + `Content-Encoding: gzip`.
