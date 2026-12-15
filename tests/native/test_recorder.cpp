@@ -7,18 +7,24 @@
 #include <stdio.h>
 #include <string.h>
 
+// Stubs do .ino (firmware_robo2wd_v4.ino) consumidos pelo header.
+float g_inerciaTotal = 0.0f;
+
 #include "telemetry_recorder.h"
 
 static int falhas = 0;
 #define CHECK(cond, msg) do { if (!(cond)) { printf("FALHA: %s\n", msg); falhas++; } } while (0)
 
 int main() {
-    // 1) O cabecalho CSV tem de ter exatamente 16 campos.
+    // 0) A inercia atual entra na coluna yawReal: com 0, yawReal == yawAbs.
+    g_inerciaTotal = 0.0f;
+
+    // 1) O cabecalho CSV tem de ter exatamente 17 campos (16 + yaw_real_deg).
     int campos = 1;
     for (const char* p = REC_CSV_HEADER; *p; p++) {
         if (*p == ',') campos++;
     }
-    CHECK(campos == 16, "cabecalho deve ter 16 campos");
+    CHECK(campos == 17, "cabecalho deve ter 17 campos");
 
     // 2) Amostra com os valores mais largos possiveis tem de caber em
     //    DUMP_LINE_MAX. Se um dia a linha passar do buffer, o teste aponta.
@@ -41,12 +47,13 @@ int main() {
     CHECK(n > 0, "dumpSample nao escreveu nada");
     CHECK(n < sizeof(linha), "linha extrema nao cabe em DUMP_LINE_MAX (truncaria)");
 
-    // 3) A linha tem de fechar com o cabecalho: "REC," + 16 campos.
+    // 3) A linha tem de fechar com o cabecalho: "REC," + 17 campos.
     int partes = 1;
     for (size_t i = 0; i < n; i++) {
         if (linha[i] == ',') partes++;
     }
-    CHECK(partes == 17, "linha deve ter REC + 16 campos");
+    CHECK(partes == 18, "linha deve ter REC + 17 campos");
+    CHECK(strstr(linha, ",EMERGENCIA,4") != NULL, "ordenacao das colunas intacta");
     CHECK(strncmp(linha, "REC,", 4) == 0, "linha deve comecar com REC,");
     CHECK(strstr(linha, ",EMERGENCIA,") != NULL, "estado EMERGENCIA deveria aparecer na linha");
 
@@ -56,7 +63,19 @@ int main() {
     size_t t = rec.dumpSample(0, pequeno, sizeof(pequeno));
     CHECK(t >= sizeof(pequeno), "retorno deve sinalizar truncamento quando nao coube");
 
-    // 5) A ultima coluna e' o rpmAlvo formatado com 1 casa decimal.
+    // 4b) A coluna de rumo real (yawReal) vem depois de gyroBias e antes de rpm1:
+    //     com g_inerciaTotal = 5.0 o valor tem de ser yawAbs + 5,00.
+    g_inerciaTotal = 5.0f;
+    rec.sample(1000, REC_EST_RETA, 1, 10.0f, 40.0f, 35.0f, 5.0f, 0.0f,
+               10.0f, 10.0f, 100, 100, 1000, 1200, 1200, 20.0f);
+    char linha2[DUMP_LINE_MAX];
+    size_t n2 = rec.dumpSample(1, linha2, sizeof(linha2));   // amostra ja gravada
+    CHECK(n2 > 0 && n2 < sizeof(linha2), "linha de yawReal nao deve truncar");
+    CHECK(strstr(linha2, ",40.00,35.00,5.00,0.000,45.00,10.0,10.0,") != NULL,
+          "ordem: yawAbs,yawOdom,diverg,gyroBias,yawReal,rpm1,rpm2");
+
+    // 5) A ultima coluna continua sendo o rpmAlvo (20.0), formatado com 1
+    //    casa decimal.
     //    (rpmAlvo e' gravado como RPM*10: 3276.6 RPM vira 32766 e imprime 3276.6)
     char* p = linha + (n - 1);
     while (p > linha && *p != ',') p--;

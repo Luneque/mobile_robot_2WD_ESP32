@@ -16,9 +16,10 @@
  *   - Serial: caractere 'd'
  *   - WebSocket: "dump"
  *
- * Formato do dump (uma linha por amostra, 16 campos):
+ * Formato do dump (uma linha por amostra, 17 campos):
  *   REC,<ts>,<estado>,<lado>,<yaw>,<yawAbs>,<yawOdom>,<diverg>,<gyroBias>,
- *   <rpm1>,<rpm2>,<ticks1>,<ticks2>,<ticksAlvo>,<pwm1>,<pwm2>,<rpmAlvo>
+ *   <yawReal>,<rpm1>,<rpm2>,<ticks1>,<ticks2>,<ticksAlvo>,<pwm1>,<pwm2>,<rpmAlvo>
+ * (yawReal = yawAbs + inerciaTotal; e' o mesmo rumo que o mapa do dashboard usa)
  */
 
 #ifndef TELEMETRY_RECORDER_H
@@ -43,7 +44,7 @@
 #define REC_MAX_SAMPLES     1700
 #endif
 
-// Tamanho do buffer de UMA linha de dump. A linha tem 16 colunas: medido com
+// Tamanho do buffer de UMA linha de dump. A linha tem 17 colunas: medido com
 // os especificadores reais da serializacao, ~98 bytes no caso tipico e ate
 // ~141 no pior caso. O limite anterior (96 no .ino) truncava a ultima coluna
 // (rpmAlvo) sem nenhum aviso.
@@ -58,9 +59,9 @@
 #endif
 
 // Cabeçalho CSV do dump (compatível com o logger WebSocket)
-static const char REC_CSV_HEADER[] =
+static const char REC_CSV_HEADER[] __attribute__((used)) =
     "timestamp_ms,estado,lado,yaw_deg,yaw_abs_deg,yaw_odom_deg,diverg_deg,gyro_bias_dps,"
-    "rpm_esq,rpm_dir,ticks_esq,ticks_dir,ticks_alvo,pwm_esq_us,pwm_dir_us,rpm_alvo";
+    "yaw_real_deg,rpm_esq,rpm_dir,ticks_esq,ticks_dir,ticks_alvo,pwm_esq_us,pwm_dir_us,rpm_alvo";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Amostra gravada (compacta: 40 bytes)
@@ -235,11 +236,21 @@ public:
         // ticks2, ticksAlvo, pwm1, pwm2, rpmAlvo. Ja' houve aqui um %.2f a
         // mais (17 conversoes x 16 args): comportamento indefinido no snprintf
         // e a linha remota saia com um campo espuria.
+        // Externo: g_inerciaTotal vive no firmware_robo2wd_v4.ino:159;
+        // o build nativo (tests/native) define um stub.
+        extern float g_inerciaTotal;
+        // Observacao: este trecho so e compilado no build do firmware; a
+        // compilacao nativa (test_recorder) nao tem o bloco ativo (ver nota
+        // no topo do header). O dump serial usa o mesmo formato abaixo.
+        // Tambem grava o rumo real (yawAbs + inerciaTotal) da amostra atual:
+        // so' ele reproduz o que o dashboard desenha no mapa.
+        // Formato: 18 campos (REC,ts,estado,lado,yaw,yawAbs,yawOdom,diverg,gyroBias,yawReal,rpm1,rpm2,ticks1,ticks2,ticksAlvo,pwm1,pwm2,rpmAlvo).
+        float yawReal = s.yawAbs / 10.0f + g_inerciaTotal;
         int k = snprintf(out, outLen,
-            "REC,%lu,%s,%u,%.2f,%.2f,%.2f,%.2f,%.3f,%.1f,%.1f,%ld,%ld,%ld,%u,%u,%.1f",
+            "REC,%lu,%s,%u,%.2f,%.2f,%.2f,%.2f,%.3f,%.2f,%.1f,%.1f,%ld,%ld,%ld,%u,%u,%.1f",
             (unsigned long)s.ts, recEstadoTxt(s.estado), (unsigned)s.lado,
             s.yaw / 100.0f, s.yawAbs / 10.0f, s.yawOdom / 10.0f, s.diverg / 10.0f,
-            s.gyroBias / 100.0f, s.rpm1 / 10.0f, s.rpm2 / 10.0f,
+            s.gyroBias / 100.0f, yawReal, s.rpm1 / 10.0f, s.rpm2 / 10.0f,
             (long)s.ticks1, (long)s.ticks2, (long)s.ticksAlvo,
             (unsigned)s.pwm1, (unsigned)s.pwm2, s.rpmAlvo / 10.0f);
         if (k < 0) return 0;

@@ -141,6 +141,7 @@ class RoboLogger:
             "yaw_odom_deg",
             "diverg_deg",
             "gyro_bias_dps",
+            "yaw_real_deg",
             "rpm_esq",
             "rpm_dir",
             "ticks_esq",
@@ -170,6 +171,7 @@ class RoboLogger:
             dados.get("yawOdom", ""),
             dados.get("diverg", ""),
             dados.get("gyroBias", ""),
+            dados.get("yawReal", dados.get("yawAbs", "")),
             dados.get("r1", ""),
             dados.get("r2", ""),
             dados.get("t1", ""),
@@ -376,10 +378,15 @@ class RoboLogger:
 # -------------------------------------------------------------------------
 CABECALHO_CSV = [
     "timestamp_ms", "estado", "lado", "yaw_deg", "yaw_abs_deg", "yaw_odom_deg",
-    "diverg_deg", "gyro_bias_dps",
+    "diverg_deg", "gyro_bias_dps", "yaw_real_deg",
     "rpm_esq", "rpm_dir",
     "ticks_esq", "ticks_dir", "ticks_alvo", "pwm_esq_us", "pwm_dir_us", "rpm_alvo",
 ]
+
+# Linhas novas do gravador (15/12/2026): REC + 17 campos. O formato antigo
+# (REC + 16, sem yawReal) ainda é aceito no replay e sai com 16 colunas.
+TAMANHO_NOVO = 18   # "REC" + 17
+TAMANHO_ANTIGO = 17  # "REC" + 16
 
 
 def replay_dump(caminho_entrada: pathlib.Path, caminho_saida: pathlib.Path | None) -> int:
@@ -397,9 +404,16 @@ def replay_dump(caminho_entrada: pathlib.Path, caminho_saida: pathlib.Path | Non
             if not linha.startswith("REC,"):
                 continue
             partes = linha.split(",")
-            if len(partes) != 17:
+            if len(partes) == TAMANHO_NOVO:
+                amostras.append(partes[1:])          # 17 campos, com yaw_real
+            elif len(partes) == TAMANHO_ANTIGO:
+                # Legado (REC + 16): completa yaw_real_deg com yawAbs, que
+                # aproxima o rumo real quando não há inércia registrada.
+                row = partes[1:]
+                row.insert(8, row[4])
+                amostras.append(row)
+            else:
                 continue
-            amostras.append(partes[1:])   # descarta o prefixo "REC"
 
     with open(caminho_saida, "w", newline="", encoding="utf-8") as f:
         escritor = csv.writer(f)

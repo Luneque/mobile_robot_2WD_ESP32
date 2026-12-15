@@ -42,10 +42,10 @@ class TestReplayDump(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def test_cabecalho_tem_16_colunas(self):
-        # O dump nao tem total_lados (economia bytes na RAM); o CSV do gateway
-        # tem 17 porque o JSON do ESP-NOW carrega o campo "of".
-        self.assertEqual(len(self.linhas[0]), 16, "CSV com número de colunas diferente do dump")
+    def test_cabecalho_tem_17_colunas(self):
+        # Mesmo esquema do dump novo (REC + 17): o CSV do replay tem 17 colunas.
+        # O CSV do gateway tem 18 porque inclui total_lados ("of").
+        self.assertEqual(len(self.linhas[0]), 17, "CSV com número de colunas diferente do dump")
 
     def test_cabecalho_inclui_yaw_abs(self):
         self.assertIn("yaw_abs_deg", self.linhas[0],
@@ -66,12 +66,29 @@ class TestReplayDump(unittest.TestCase):
         self.assertEqual(len(self.linhas) - 1, len(recs),
                          "perdeu ou inventou amostras no replay")
 
+    def test_replay_formato_novo_com_yaw_real(self):
+        # Formato vigente (15/12/2026): REC + 17 campos, com yaw_real_deg.
+        novo = pathlib.Path(self.tmp.name) / "novo.txt"
+        linha = ("REC,1000,RETA,1,10.00,40.00,35.00,5.00,0.000,45.00,"
+                 "10.0,10.0,100,100,1000,1200,1200,20.0")
+        novo.write_text(linha + "\n", encoding="utf-8")
+        robo_ws_logger.replay_dump(novo, self.saida)
+        with open(self.saida, newline="", encoding="utf-8") as f:
+            linhas = list(csv.reader(f))
+        self.assertEqual(len(linhas[0]), 17, "CSV do replay sem a coluna yaw_real")
+        self.assertEqual(linhas[1][4], "40.00", "yaw_abs_deg mudou de posição")
+        self.assertEqual(linhas[1][8], "45.00", "yaw_real_deg nao preservado")
+
     def test_valores_preservados(self):
         recs = [l.split(",") for l in FIXTURE.read_text(encoding="utf-8").splitlines()
                 if l.startswith("REC,")]
-        # a linha do CSV é a REC sem o prefixo "REC"
-        self.assertEqual(self.linhas[1], recs[0][1:])
-        self.assertEqual(self.linhas[-1], recs[-1][1:])
+        # a linha do CSV é a REC sem o prefixo "REC" e com yaw_real_deg
+        # acrescentado (legado: preenchido com yawAbs)
+        # No legado a coluna yaw_real é inserida depois de gyro_bias_dps:
+        # comparar tudo menos essa posição.
+        self.assertEqual(self.linhas[1][:8] + self.linhas[1][9:], recs[0][1:])
+        self.assertEqual(self.linhas[-1][:8] + self.linhas[-1][9:], recs[-1][1:])
+        self.assertEqual(self.linhas[1][8], recs[0][4], "yaw_real deve espelhar yawAbs no legado")
 
 
 class TestConsistenciaDeFormato(unittest.TestCase):
