@@ -509,6 +509,38 @@ Medição em bancada/solo com 4 pivôs: a **8,20 V** o giro real médio foi **90
 - **Dashboard:** gráficos passaram a ignorar amostras ociosas. O painel recebe 2 Hz de telemetria com o robô parado; empurrar esses quadros enchia o buffer de 2400 amostras e fazia a série real sumir para a esquerda. Agora só `RETA`/`PIVO` alimentam os gráficos, cada nova execução limpa o histórico e zera o relógio (tempo relativo ao início do movimento). Validado no navegador: 20 quadros `CONCLUIDO` → 0 amostras; novo `RETA` → histórico limpo com `t=0.0s`; 10 quadros `AGUARDO` → histórico inalterado.
 - **Documentação:** README, FSD, Manual Técnico, Diário e TODO atualizados; lição sobre teste com robô suspenso registrada no skill `esp32-robot-bringup`.
 
+## 🔧 Toolchain Arduino (15/12/2026)
+
+- **Ferramentas de programação verificadas e instaladas:** `arduino-cli` 1.5.1
+  em `C:\Users\luneq\bin\` (cópia do binário do IDE) com config
+  `AppData\Local\arduino2wd\arduino-cli.yaml` apontando as bibliotecas para
+  `AppData\Local\arduino2wd-user\libraries` (o sandbox não escreve em
+  `Documents\Arduino`). WebSockets 2.7.2 e ArduinoJson 7.4.3 instaladas;
+  core ESP32 3.1.2 já disponível em `Arduino15`.
+- **Compilação real do firmware e do gateway com o core 3.1.2:** antes não era
+  possível saber se o código compilava. Firmware: 1.156.632 B / 119.140 B RAM.
+  Gateway: 894.928 B / 44.500 B RAM.
+- **Bug de compilação encontrado e corrigido:** o callback de *envio* ESP-NOW
+  usava `(wifi_tx_info_t*, status)` sob guarda `ESP_IDF_VERSION_MAJOR >= 5`, mas
+  o `esp_now_send_cb_t` do IDF 5.3 continua `(const uint8_t *mac, status)`.
+  A assinatura mudou só no callback de *recepção* (`esp_now_recv_info_t`).
+  Corrigido em `espnow_link.h` e no `gateway_espnow.ino` — sem isso o build
+  falhava com "invalid conversion from void (*)(const int*, ...)".
+- **Partições no CLI (verificado):** com `--board-options PartitionScheme=custom`
+  o `arduino-cli` 1.5.1 lê o `partitions.csv` do sketch e o `partitions.bin`
+  gerado tem app0 em 0x010000/0x3C0000 (3,75 MB), nvs/otadata/spiffs/coredump
+  no mapa do projeto. O "Maximum is 16777216" é apenas o
+  `upload.maximum_size` do board option custom; com
+  `--build-property upload.maximum_size=3932160` o relatório mostra 29%.
+  Com PartitionScheme=Default o CSV do sketch é ignorado (app de 1,31 MB).
+
+## 📄 Atualizações Recentes (15/12/2026)
+
+- **Gravador passa a gravar `yawReal`:** a linha do dump e o cabeçalho CSV ganharam a coluna `yaw_real_deg` (yawAbs + inerciaTotal), na posição 10 — o mesmo rumo que o mapa do dashboard desenha. Isso fecha a lacuna apontada na Revisão de Engenharia (item 3.5): até então o registro do teste no solo não tinha o rumo real, só `yawAbs` congelado no corte.
+- **Teste nativo reforçado:** `tests/native/test_recorder.cpp` passou a conferir (a) o número de campos do cabeçalho (17), (b) a ordem das colunas na linha (`yawAbs,yawOdom,diverg,gyroBias,yawReal,rpm1,rpm2`) com `g_inerciaTotal = 5.0`, (c) o total de tokens da linha (`REC` + 17) e (d) que o rastro de 18 tokens cabe em `DUMP_LINE_MAX` sem truncar.
+- **Formato:** `REC` + 17 campos = 18 tokens; linha típica 96 bytes, pior caso 142 (buffer 160). O logger WS (16 colunas) e o dashboard (19) seguem com seus formatos próprios — diferença agora documentada e travada por teste.
+- **Documentação:** cabeçalho do gravador, Revisão de Engenharia (itens 3.5 e 3.8) e TODO atualizados.
+
 ## 📄 Atualizações Recentes (27/11/2026)
 
 - **Diagnóstico da reta:** a reta isolada media 517–522 mm com alvo de 10.417 ticks (500 mm). O critério `atingiuMetaReta` cortava no alvo, mas o robô deslizava ~400 ticks (~20 mm) com os motores no neutro. Os encoders contavam corretamente — era inércia pós-corte, não erro de odometria.

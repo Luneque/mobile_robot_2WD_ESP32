@@ -185,6 +185,21 @@ O **dump do gravador é o registro de referência** do teste no solo; os demais 
 & "C:\Program Files\Arduino IDE\resources\app\lib\backend\resources\arduino-cli.exe" compile --fqbn esp32:esp32:esp32 --export-binaries "C:\Users\luneque.junior\Projetos_IA\Teste_car_0\firmware_robo2wd_v4"
 ```
 
+**Ambiente de programação (15/12/2026):** `arduino-cli` 1.5.1 em
+`C:\Users\luneq\bin\arduino-cli.exe` (cópia do binário embutido no IDE) com
+config `C:\Users\luneq\AppData\Local\arduino2wd\arduino-cli.yaml`, apontando
+as bibliotecas para `C:\Users\luneq\AppData\Local\arduino2wd-user\libraries`
+(o sandbox não escreve em `Documents\Arduino`). Instaladas: **WebSockets 2.7.2**
+e **ArduinoJson 7.4.3**; o core **ESP32 3.1.2** já estava no `Arduino15`.
+Compilação verificada: firmware 1.156.632 B / 119.140 B RAM e gateway
+894.928 B / 44.500 B RAM. Partições: o `arduino-cli` lê o `partitions.csv`
+do sketch quando o esquema é `Custom` (`--board-options
+PartitionScheme=custom`), e o `partitions.bin` gerado tem app0 em
+0x010000/0x3C0000 (3,75 MB). O "Maximum is 16777216" do relatório é só o
+`upload.maximum_size` do board option custom; para ver 29%, use
+`--build-property upload.maximum_size=3932160`. Com `PartitionScheme=Default`
+o CSV do sketch é ignorado (app de 1,31 MB).
+
 ### 6.2 Gravação via `esptool.py` (fechar o monitor serial antes)
 ```powershell
 & "C:\Users\luneque.junior\AppData\Local\Arduino15\packages\esp32\tools\esptool_py\5.3.1\esptool.exe" --chip esp32 --port COM9 --baud 921600 --before default-reset --after hard-reset write_flash -z --flash-mode dio --flash-freq 80m --flash-size 4MB 0x1000 "C:\Users\luneque.junior\Projetos_IA\Teste_car_0\firmware_robo2wd_v4\build\esp32.esp32.esp32\firmware_robo2wd_v4.ino.bootloader.bin" 0x8000 "C:\Users\luneque.junior\Projetos_IA\Teste_car_0\firmware_robo2wd_v4\build\esp32.esp32.esp32\firmware_robo2wd_v4.ino.partitions.bin" 0xe000 "C:\Users\luneque.junior\Projetos_IA\Teste_car_0\firmware_robo2wd_v4\build\esp32.esp32.esp32\boot_app0.bin" 0x10000 "C:\Users\luneque.junior\Projetos_IA\Teste_car_0\firmware_robo2wd_v4\build\esp32.esp32.esp32\firmware_robo2wd_v4.ino.bin"

@@ -126,7 +126,8 @@ Teste_car_0/
 
 ### Commits / testes
 - `9a9ca19` zoom horizontal nos 3 gráficos; `f4d10cc` gráficos ignoram tempo ocioso (push feito).
-- 16 + 17 testes nativos, 19 Python, compilação 1.154.135 bytes (29%) / 121.232 bytes (36%) RAM — todos verdes.
+- 16 + 17 testes nativos, 20 Python, compilação 1.154.135 bytes (29%) / 121.232 bytes (36%) RAM — todos verdes.
+- **15/12/2026:** o gravador do dump passou a gravar `yawReal` (10ª coluna), o replay do `robo_ws_logger.py` e a captura Wi-Fi passaram a usar esse cabeçalho (17 colunas) e aceitam o formato antigo; `test_recorder.cpp` e o teste de replay travam o formato.
 
 ## 📄 Atualizações Recentes (27/11/2026)
 

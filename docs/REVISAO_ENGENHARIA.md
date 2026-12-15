@@ -245,6 +245,10 @@ re-verificados contra o código e a documentação vigentes:
   O dump do gravador (`telemetry_recorder.h:46-48`), o logger WS
   (`robo_ws_logger.py:135-152`) e o gateway (`gateway_espnow.py:35-40`) **não**
   têm esses campos — e são eles que ficam com o registro do teste no solo.
+- **Atualizado 15/12/2026:** o dump do gravador passou a gravar `yawReal`
+  (`yawAbs + g_inerciaTotal`) como 10ª coluna, e `test_recorder.cpp` confere
+  a ordem e o valor. Ficam pendentes os mesmos campos no logger WS e no
+  gateway (os CSVs de teste em solo ainda não os trazem).
 
 ### 3.6 [RESOLVIDO em 24/11/2026] Contagem de testes desatualizada no TODO
 
@@ -272,6 +276,10 @@ re-verificados contra o código e a documentação vigentes:
   divergência em vez de apontá-la.
 - **Correção:** padronizar (ou documentar formalmente a diferença e fazer o
   teste comparar de fato).
+- **Atualizado 15/12/2026:** o dump do gravador vai de 16 para 17 colunas de
+  dados (18 tokens com `REC`), com `yaw_real_deg` logo após
+  `gyro_bias_dps`; `test_recorder.cpp` trava o cabeçalho contra regressão.
+  Logger WS (16) e dashboard (19) seguem como estavam.
 
 ### 3.9 [RESOLVIDO em 24/11/2026] Outras divergências pontuais
 

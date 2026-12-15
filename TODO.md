@@ -223,3 +223,51 @@ e 16 argumentos é **falsa** (são 16/16); `abs()` em float está correto no cor
 
 ---
 
+## 7. Ambiente de programação Arduino (15/12/2026)
+
+Verificado e preparado para programar o firmware na máquina:
+
+- **`arduino-cli` 1.5.1** em `C:\Users\luneq\bin\arduino-cli.exe` (cópia do
+  binário embutido no Arduino IDE 2.x).
+- **Config** `C:\Users\luneq\AppData\Local\arduino2wd\arduino-cli.yaml`:
+  `data` = `Arduino15` (core ESP32 3.1.2 já instalado) e `user` =
+  `AppData\Local\arduino2wd-user` (gravável — o sandbox não permite escrever
+  em `Documents\Arduino`). Backup do config antigo: `arduino-cli.yaml.bak`.
+- **Bibliotecas:** WebSockets 2.7.2 e ArduinoJson 7.4.3 instaladas em
+  `arduino2wd-user\libraries`.
+- **Compilação verificada** (`arduino-cli compile --fqbn esp32:esp32:esp32`):
+  firmware 1.156.632 B (88% de 1.310.720) / 119.140 B RAM (36%);
+  gateway 894.928 B (68%) / 44.500 B RAM (13%).
+- **Correções de compilação necessárias para o core 3.1.2 / IDF 5.3:**
+  o callback de *envio* ESP-NOW continua `(mac, status)`
+  (`esp_now_send_cb_t`), não `(wifi_tx_info_t*, status)` — o guard por
+  `ESP_IDF_VERSION_MAJOR` estava errado. Corrigido em
+  `firmware_robo2wd_v4/espnow_link.h` (onSent) e em
+  `gateway_espnow/gateway_espnow.ino` (OnDataSent). O callback de *recepção*
+  realmente recebe `esp_now_recv_info_t` no core 3.x.
+- **Partições (verificado 15/12/2026):** o `arduino-cli` lê o `partitions.csv`
+  do sketch quando o esquema é `Custom` (`--board-options
+  PartitionScheme=custom`). O build gerou `partitions.bin` com app0 em
+  0x010000/0x3C0000 (3,75 MB) — mapa correto. O "Maximum is 16777216" do
+  relatório é só o `upload.maximum_size` do board option custom; com
+  `--build-property upload.maximum_size=3932160` o relatório mostra 29%,
+  como no manual. Com o esquema Default o CSV é ignorado (app de 1,31 MB).
+- **Observação:** `secrets.h` é copiado do `.example` para compilar (fora do
+  git). Para gravar, o usuário precisa preencher SSID/senha.
+
+
+## 8. Registro recente (15/12/2026)
+
+- **Gravador passa a gravar `yawReal`:** a linha do dump e o cabeçalho CSV
+  ganharam `yaw_real_deg` (yawAbs + inerciaTotal) como 10ª coluna — o mesmo
+  rumo que o mapa do dashboard usa. Antes, o registro do teste no solo
+  trazia `yawAbs` congelado no corte e escondia a inércia.
+- **Teste nativo:** `test_recorder.cpp` agora confere 17 campos no cabeçalho,
+  a ordem das colunas (com `g_inerciaTotal = 5.0`), os 18 tokens da linha e
+  o cabeçalho contra truncamento em `DUMP_LINE_MAX`.
+- **Formato:** `REC` + 17 campos (18 tokens; 96 B típico, 142 B pior, buffer
+  160). O logger WS segue com 16 e o dashboard com 19 — diferença documentada
+  na Revisão de Engenharia (3.5/3.8) e no Diário.
+- **Verificação:** `tests/native/rodar.py` (16 + 17 testes) e
+  `pytest tests/python` (19) verdes após a mudança.
+
