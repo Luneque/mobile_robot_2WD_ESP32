@@ -60,10 +60,12 @@ Legenda de prioridade: **[P1]** bloqueia ou degrada a operação · **[P2]** qua
    - A alavanca a testar é a rampa de desaceleração do pivô (`VELOCIDADE_GIRO_RPM` / `VELOCIDADE_MIN_PIVO_RPM`), não a antecipação.
    - **Regra operacional:** nunca rodar teste de solo imediatamente após gravar firmware — o robô fica suspenso, o corpo não gira e o pivô cai no fallback de ticks (yaw ~0°). Esperar confirmação de que foi colocado no solo.
 
-17. **[P2] Perfil de velocidade em S-Curve (jerk-limited) em vez de rampa trapezoidal.**
+17. **[P2] Perfil de velocidade em S-Curve em vez de rampa trapezoidal.**
    - O resíduo angular de ~2° por pivô vem da rampa de desaceleração; suavizar a aceleração/desaceleração reduz o *jerk* e o escorregamento na partida/parada, atacando a causa em vez do sintoma.
    - Substituir a rampa linear por curva em S nos perfis de reta e pivô (`calcularRPMTrapezoidalCurva` e `RAMPA_ACEL_DIST_MM` / `RAMPA_DESACEL_DIST_MM`).
    - **Cuidado:** testar um ajuste por vez, no solo, com quadrado pequeno; o impacto é dependente de carga/piso, então bancada com bateria fraca não valida. Não alterar antecipações no mesmo teste.
+   - **Plano (15/12/2026):** `docs/PERFIS_VELOCIDADE.md`. O perfil atual é linear em distância (não aceleração constante) e tem degraus de jerk nas bordas das rampas. M1: gerador em `robo_matematica.h` + simulação (sem hardware); M2: switch `PROFIL_VELOCIDADE` no firmware; M3: A/B no banco (N=5 alternado, quadrado pequeno, só o perfil muda, sem mexer em antecipação/frenagem); M4: ajuste de rampas/jerk e definição do default.
+   - **A/B justo:** smoothstep com as mesmas rampas (50/60 mm, 10/15°) isola o formato; jerk-limited com rampas recalculadas é outra variante (muda tempo e geometria).
 
 4. ~~**Dashboard depende de internet (Chart.js via CDN).**~~ **ATENDIDO (17/11/2026).**
    - O Chart.js 4.5.1 (UMD min) passou a ser servido pelo próprio ESP32 em `/chartjs.min.js`; o dashboard não depende mais de CDN nem de upstream do AP.
