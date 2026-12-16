@@ -1,6 +1,6 @@
 # Perfil de velocidade: trapezoidal atual vs S-curve
 
-Status: plano aprovado em 15/12/2026; **M1 concluído em 15/12/2026** (resultado abaixo). M2 pendente.
+Status: plano aprovado em 15/12/2026; **M1 e M2 concluídos em 15/12/2026** (resultados abaixo). M3 (banco) pendente.
 Registra o item 17 do TODO (P2) em versão detalhada.
 
 ## 1. Objetivo
@@ -96,10 +96,18 @@ O S-curve elimina o degrau de derivada na coxinha (testado) e o custo é
 ≈ +26% de pico de aceleração na reta e +8% no pivô, com tempo praticamente
 igual. O ganho real (jerk, patinagem, resíduo) é do banco, não da simulação.
 
-### M2 — Firmware com switch
+### Resultado do M2 (15/12/2026)
 
-- `PROFIL_VELOCIDADE` no `.ino`, build verde, CI verde, telemetria coerente.
-- Rodar os testes nativos existentes (29) e os Python (20).
+- `config.h`: `PROFIL_VELOCIDADE` (0 = trapezoidal/atual, 1 = S-curve).
+- `.ino`: as duas funções antigas viraram wrappers do gerador
+  (`calcularRPMPerfilReta/Curva`), com a seleção de modo em `perfilAtivo()`;
+  o pivô continua convergindo ticks → graus e usando `ANGULO_CURVA_GRAUS` como
+  total (mesma semântica de antes). Boot imprime o modo ativo; telemetria
+  reporta `rpmAlvo` do perfil ativo.
+- Builds verificados com partição custom (29%): modo 0 = 1.156.600 B;
+  modo 1 = 1.156.708 B (+108 B). RAM igual (119.140 B).
+- O default continua **0** (trapezoidal) até o A/B do M3 escolher o S-curve.
+- Testes nativos e Python verdes.
 
 ### M3 — Banco A/B
 
