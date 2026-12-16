@@ -30,6 +30,67 @@ static inline float ticksDeltaParaGraus(int32_t dTicks1, int32_t dTicks2) {
 }
 
 // ────────────────────────────────────────────────────────────────────────────
+// ============================================================================
+// Perfis de velocidade (M1: gerador testavel nativamente).
+//
+// v0/v1 em RPM; total em mm (reta) ou graus (pivo); rampas nas mesmas
+// unidades. A forma da rampa e' escolhida por PerfilForma:
+//   PERFIL_TRAPEZIAL: rampa linear (comportamento atual do firmware)
+//   PERFIL_SCURVE: smoothstep (3u^2 - 2u^3), sem degraus nas bordas
+// Movimentos menores que a soma das rampas normalizam as rampas na mesma
+// proporcao (o firmware antigo nao fazia isso e nao desacelerava).
+// ============================================================================
+enum PerfilForma {
+    PERFIL_TRAPEZIAL = 0,
+    PERFIL_SCURVE = 1
+};
+
+// Forma da rampa em u (0..1). Linear para o baseline; smoothstep para o S.
+static inline float formaRampa(float u, PerfilForma forma) {
+    if (forma == PERFIL_SCURVE) {
+        if (u <= 0.0f) return 0.0f;
+        if (u >= 1.0f) return 1.0f;
+        return 3.0f * u * u - 2.0f * u * u * u;
+    }
+    return u;
+}
+
+// RPM alvo em function do progresso. v0/v1 em RPM, total/rampas em mm ou
+// graus. No fim da desaceleracao o valor volta para v0 (o robo para).
+static inline float calcularRPMPerfil(float v0, float v1, float total,
+                                      float rampaA, float rampaD,
+                                      float progresso, PerfilForma forma) {
+    if (total <= 0.0f) return v0;
+    if (progresso <= 0.0f) return v0;
+    if (progresso >= total) return v0;
+
+    float a = (rampaA > 0.0f) ? rampaA : 0.0f;
+    float d = (rampaD > 0.0f) ? rampaD : 0.0f;
+    if (a + d <= 0.0f) return v1;
+    if (a + d > total) {   // movimento curto: estira as rampas para caber
+        float escala = total / (a + d);
+        a *= escala;
+        d *= escala;
+    }
+
+    float restante = total - progresso;
+    float u;
+    if (progresso < a) {
+        u = progresso / a;
+    } else if (restante < d) {
+        u = restante / d;
+    } else {
+        return v1;
+    }
+
+    float rpm = v0 + (v1 - v0) * formaRampa(u, forma);
+    float minimo = (v0 < v1) ? v0 : v1;
+    float maximo = (v0 < v1) ? v1 : v0;
+    if (rpm < minimo) rpm = minimo;
+    if (rpm > maximo) rpm = maximo;
+    return rpm;
+}
+
 // Criterios de parada dos segmentos.
 //
 // Extraidos de processarControleMovimento() para serem testaveis fora do

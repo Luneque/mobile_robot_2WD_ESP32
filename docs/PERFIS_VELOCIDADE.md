@@ -1,6 +1,6 @@
 # Perfil de velocidade: trapezoidal atual vs S-curve
 
-Status: plano aprovado em 15/12/2026. Implementação do M1 pendente.
+Status: plano aprovado em 15/12/2026; **M1 concluído em 15/12/2026** (resultado abaixo). M2 pendente.
 Registra o item 17 do TODO (P2) em versão detalhada.
 
 ## 1. Objetivo
@@ -78,6 +78,23 @@ tempo), não a mesma geometria.
 - Métricas: tempo, erro final ideal, a_max, jerk, overshoot.
 - Critério: S-curve estável, sem overshoot, tempo comparável; confirma as
   estimativas da seção 2.
+
+**Resultado do M1 (15/12/2026):** gerador em `robo_matematica.h`
+(`PerfilForma`, `formaRampa`, `calcularRPMPerfil` com normalização de
+movimento curto) e `tests/native/test_perfil.cpp` (22 asserções, incluindo
+a regressão do modo trapezoidal contra a fórmula antiga). Simulação com lag
+de 0,12 s e loop de 20 ms, partindo de v0 (o salto 0→v0 fica fora, decisão 2):
+
+| Caso | Perfil | Tempo | Sobra | Pico de a |
+ | :--- | :--- | :--- | :--- | :--- |
+| Reta 500 mm | atual | 2,98 s | 1,0 mm | 301 mm/s² |
+| Reta 500 mm | S-curve | 3,00 s (+0,7%) | 1,2 mm | 379 mm/s² (+26%) |
+| Pivô 90° | atual | 1,48 s | 0,0° | 113 mm/s² |
+| Pivô 90° | S-curve | 1,50 s (+1,4%) | 0,9° | 122 mm/s² (+8%) |
+
+O S-curve elimina o degrau de derivada na coxinha (testado) e o custo é
+≈ +26% de pico de aceleração na reta e +8% no pivô, com tempo praticamente
+igual. O ganho real (jerk, patinagem, resíduo) é do banco, não da simulação.
 
 ### M2 — Firmware com switch
 
