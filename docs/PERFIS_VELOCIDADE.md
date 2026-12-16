@@ -108,6 +108,8 @@ igual. O ganho real (jerk, patinagem, resíduo) é do banco, não da simulação
   modo 1 = 1.156.708 B (+108 B). RAM igual (119.140 B).
 - O default continua **0** (trapezoidal) até o A/B do M3 escolher o S-curve.
 - Testes nativos e Python verdes.
+- Protocolo, template de registro e ferramenta: `docs/AB_PERFIS.md` e
+  `ferramentas/ab_perfis.py` (`init`/`add`/`resumo`).
 
 ### M3 — Banco A/B
 

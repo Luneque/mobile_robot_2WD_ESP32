@@ -68,6 +68,7 @@ Legenda de prioridade: **[P1]** bloqueia ou degrada a operação · **[P2]** qua
    - **A/B justo:** smoothstep com as mesmas rampas (50/60 mm, 10/15°) isola o formato; jerk-limited com rampas recalculadas é outra variante (muda tempo e geometria).
    - **M1 concluído (15/12/2026):** gerador em `robo_matematica.h` (`PerfilForma`, `calcularRPMPerfil` com normalização de movimento curto) e `tests/native/test_perfil.cpp` (22 asserções; modo trapezoidal com regressão contra a fórmula antiga). Simulação (lag 0,12 s, loop 20 ms, partindo de v0): reta 500 mm 2,98→3,00 s e pico de a 301→379 mm/s²; pivô 90° 1,48→1,50 s e 113→122 mm/s². O degrau de derivada na coxinha é eliminado; o custo é ~+26% de pico de a na reta. Ganho real depende do banco (M3).
    - **M2 concluído (15/12/2026):** `PROFIL_VELOCIDADE` (0/1) em `config.h`, wrappers no `.ino` sobre o gerador, build dos dois modos verde (1.156.600 / 1.156.708 B, 29% da partição custom, RAM 119.140 B). Default = 0 até o A/B do M3.
+   - **M3 preparado (15/12/2026):** protocolo em `docs/AB_PERFIS.md` e ferramenta de registro/resumo `ferramentas/ab_perfis.py` (`init`/`add`/`resumo`, pareamento por par, critérios propostos). Dados em `dados/` (ignorado pelo git).
 
 4. ~~**Dashboard depende de internet (Chart.js via CDN).**~~ **ATENDIDO (17/11/2026).**
    - O Chart.js 4.5.1 (UMD min) passou a ser servido pelo próprio ESP32 em `/chartjs.min.js`; o dashboard não depende mais de CDN nem de upstream do AP.
