@@ -1,22 +1,24 @@
 # Perfil de velocidade: trapezoidal atual vs S-curve
 
-Status: plano aprovado em 15/12/2026; **M1 e M2 concluídos em 15/12/2026** (resultados abaixo). M3 (banco) pendente.
+Status: plano aprovado em 16/12/2026; **M1 e M2 concluídos em 16/12/2026** (resultados abaixo). M3 (banco) pendente.
 Registra o item 17 do TODO (P2) em versão detalhada.
 
 ## 1. Objetivo
 
 Comparar o perfil de velocidade atual (rampa linear em distância) com um perfil
-em S (jerk-limited / suavizado de aceleração) nos movimentos de reta e pivô,
-e decidir se o S-curve reduz o resíduo angular de ~2° por pivô e a
-derrapagem na partida/parada sem piorar tempo de trajeto ou erro de posição.
+em S (suavizado de aceleração; a versão do M1 é smoothstep, e jerk-limited é
+variante posterior) nos movimentos de reta e pivô, e decidir se o S-curve
+reduz o resíduo angular de ~2° por pivô e a derrapagem na partida/parada
+sem piorar tempo de trajeto ou erro de posição.
 
 Não é um objetivo de "ficar mais rápido". É reduzir choque de torque e
 instabilidade na transição, mantendo a cinemática validada.
 
 ## 2. Perfil atual (fato de código)
 
-- `calcularRPMTrapezoidalReta()` e `calcularRPMTrapezoidalCurva()` em
-  `firmware_robo2wd_v4/firmware_robo2wd_v4.ino` (linhas ~174 e ~198).
+- `calcularRPMPerfilReta()` e `calcularRPMPerfilCurva()` em
+  `firmware_robo2wd_v4/firmware_robo2wd_v4.ino` (linhas ~181 e ~205), que
+  chamam o gerador de `robo_matematica.h`; antes eram `calcularRPMTrapezoidalReta/Curva` inline no `.ino`.
 - Constantes em `firmware_robo2wd_v4/config.h` (~165-186):
 
 | Perfil | v0 → v1 | Rampa de acel. | Rampa de desacel. |
@@ -29,7 +31,7 @@ instabilidade na transição, mantendo a cinemática validada.
   em distância, o que produz aceleração variável e **degraus nas bordas das
   rampas** (e no salto 0 → 20 RPM no início): jerk infinito nesses pontos.
 - Contexto: antecipação de 20 mm (reta) / 3,7° (pivô), frenagem ativa de
-  60 ms (1400 µs), ~2° de residuo angular por pivô, pico de ~60 RPM no solo
+  60 ms (1400 µs), ~2° de resíduo angular por pivô, pico de ~60 RPM no solo
   contra alvo de 55 RPM.
 - Cinemática: roda 66 mm, 4320 ticks/rev → ~0,048 mm/tick; 500 mm ≈ 10417
   ticks; 55 RPM ≈ 190 mm/s.
@@ -56,7 +58,7 @@ tempo), não a mesma geometria.
    → RPM alvo. Isso habilita testes nativos e simulação sem hardware.
 2. **Dois perfis atrás de uma mesma interface:**
    - `trapezoidal`: comportamento idêntico ao atual (baseline).
-   - `s-curve`: smoothstep primeiro (mesmas rampas); jerk-limited de 7
+   - `S-curve`: smoothstep primeiro (mesmas rampas); jerk-limited de 7
      segmentos só se o bench justificar.
 3. **Config opcional** `PROFIL_VELOCIDADE` (0 = atual, 1 = S-curve) em
    `config.h`. Começar compile-time; troca em runtime depois, se o A/B exigir
@@ -79,7 +81,7 @@ tempo), não a mesma geometria.
 - Critério: S-curve estável, sem overshoot, tempo comparável; confirma as
   estimativas da seção 2.
 
-**Resultado do M1 (15/12/2026):** gerador em `robo_matematica.h`
+**Resultado do M1 (16/12/2026):** gerador em `robo_matematica.h`
 (`PerfilForma`, `formaRampa`, `calcularRPMPerfil` com normalização de
 movimento curto) e `tests/native/test_perfil.cpp` (22 asserções, incluindo
 a regressão do modo trapezoidal contra a fórmula antiga). Simulação com lag
@@ -96,7 +98,7 @@ O S-curve elimina o degrau de derivada na coxinha (testado) e o custo é
 ≈ +26% de pico de aceleração na reta e +8% no pivô, com tempo praticamente
 igual. O ganho real (jerk, patinagem, resíduo) é do banco, não da simulação.
 
-### Resultado do M2 (15/12/2026)
+### Resultado do M2 (16/12/2026)
 
 - `config.h`: `PROFIL_VELOCIDADE` (0 = trapezoidal/atual, 1 = S-curve).
 - `.ino`: as duas funções antigas viraram wrappers do gerador
@@ -135,17 +137,16 @@ igual. O ganho real (jerk, patinagem, resíduo) é do banco, não da simulação
   de mais patinagem, não menos.
 - As rampas de pivô são curtas (10°/15° = 5,8/8,6 mm de arco): pouco folga
   para um S-curve jerk-limited sem esticar o movimento.
-- O residuo de ~2° pode não ser jerk (pode ser antecipação/frenagem/bitola).
+- O resíduo de ~2° pode não ser jerk (pode ser antecipação/frenagem/bitola).
   O M3 precisa poder falsificar essa hipótese: se o S-curve não mover o
-  residuo, a causa está em outro lugar.
+  resíduo, a causa está em outro lugar.
 - Bateria/piso/carga mudam o comportamento; bancada com bateria fraca não
   valida. Rodar com robô no solo (regra já estabelecida).
 
 ## 6. Decisões pendentes
 
-1. Começar com smoothstep nas mesmas rampas (menor risco, isola o formato) ou
-   já ir para jerk-limited com rampas recalculadas (mais fiel ao "S-curve"
-   clássico, mas muda tempo e geometria).
+1. Resolvido no M1: smoothstep com as mesmas rampas (menor risco, isola o
+   formato). Jerk-limited com rampas recalculadas fica como variante (M4).
 2. Manter o piso de 20/12 RPM ou começar a partida de 0 com piso inferior
    (mexe em estol; seria teste separado).
 
@@ -153,5 +154,5 @@ igual. O ganho real (jerk, patinagem, resíduo) é do banco, não da simulação
 
 - TODO.md, item 17 ([P2]).
 - `config.h`: constantes de perfil, antecipação e frenagem.
-- `firmware_robo2wd_v4.ino`: `calcularRPMTrapezoidalReta/Curva` e o loop.
-- `docs/DIARIO_ENGENHARIA.md`: histórico de pivôs e residuo (~2°).
+- `firmware_robo2wd_v4.ino`: `calcularRPMPerfilReta/Curva` e o loop.
+- `docs/DIARIO_ENGENHARIA.md`: histórico de pivôs e resíduo (~2°).

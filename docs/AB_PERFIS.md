@@ -1,4 +1,4 @@
-# A/B de perfis de velocidade — protocolo de banca (M3)
+# A/B de perfis de velocidade — protocolo de banco (M3)
 
 Compara o perfil trapezoidal atual (braço 0) com o S-curve smoothstep (braço 1),
 só o perfil mudando. O objetivo é decidir se o S-curve troca ganho real
@@ -25,7 +25,7 @@ usadas para reabrir a hipótese depois do resultado.
 
 Mesma fonte, mesmas velocidades, rampas (50/60 mm, 10/15°), antecipações
 (`RETA_ANTECIPACAO_MM`, `PIVO_ANTECIPACAO_GRAUS`), frenagem, loop de 20 ms e
-demais parametros. Só `PROFIL_VELOCIDADE` muda. Registrar o modo, o tamanho do
+demais parâmetros. Só `PROFIL_VELOCIDADE` muda. Registrar o modo, o tamanho do
 bin e a tensão de bateria de cada braço.
 
 ## Antes de rodar
@@ -37,7 +37,7 @@ bin e a tensão de bateria de cada braço.
 - Mesmo piso, mesma carga/bateria (registrar tensão; se cair muito, repetir).
 - E-stop disponível; bateria acima do corte (proposto: 7,0 V; abaixo disso,
   anular a execução e repetir).
-- Confirmar que o firmware gíra o modo esperado (boot imprime o perfil ativo).
+- Confirmar que o firmware usa o modo esperado (o boot imprime o perfil ativo).
 
 ## Desenho das execuções
 
@@ -97,7 +97,7 @@ em mãos.
 ## Análise e decisão
 
 - Mediana e dispersão por braço; pareamento por ordem de execução; efeito e
-  sobreposição. Com N=5, diferenças dentro da dispersão = inconclusivo.
+  sobreposição. Com N=5, diferenças dentro da dispersão = inconclusivas.
 - Comparar com os critérios definidos. Se a primária não se mover, a hipótese
   foi falsificada: não mexer em outra variável na mesma bateria.
 - Registrar em `docs/PERFIS_VELOCIDADE.md` e no TODO a tabela, a decisão
