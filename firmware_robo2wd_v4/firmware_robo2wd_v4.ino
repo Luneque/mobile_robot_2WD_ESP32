@@ -167,18 +167,11 @@ bool g_modoRetaUnica = false;
 // medir no chao o angulo real do pivo (separar "IMU errada" de "bitola errada").
 bool g_modoPivoUnico = false;
 
-// ============================================================================
-// PERFIL DE VELOCIDADE (gerador em robo_matematica.h)
-//
-// PROFIL_VELOCIDADE (config.h): 0 = trapezoidal (atual), 1 = S-curve
-// (smoothstep com as mesmas rampas). O modo 0 reproduz o anterior; a troca
-// exige rebuild. Ver docs/PERFIS_VELOCIDADE.md.
-// ============================================================================
-static PerfilForma perfilAtivo() {
-    return (PROFIL_VELOCIDADE) ? PERFIL_SCURVE : PERFIL_TRAPEZIAL;
-}
-
-float calcularRPMPerfilReta(int32_t currentTicks, int32_t targetTicks) {
+// =========================================================================
+// PERFIL TRAPEZOIDAL DE VELOCIDADE
+// Calcula o RPM alvo em funcao do progresso para evitar patinagem / derrapagem
+// =========================================================================
+float calcularRPMTrapezoidalReta(int32_t currentTicks, int32_t targetTicks) {
     if (targetTicks <= 0) return VELOCIDADE_MIN_RPM;
 
     float distPercorridaMm = currentTicks * MM_POR_PULSO;
@@ -202,15 +195,26 @@ float calcularRPMPerfilReta(int32_t currentTicks, int32_t targetTicks) {
     return rpmAlvo;
 }
 
-float calcularRPMPerfilCurva(int32_t currentTicks, int32_t targetTicks) {
+float calcularRPMTrapezoidalCurva(int32_t currentTicks, int32_t targetTicks) {
     if (targetTicks <= 0) return VELOCIDADE_MIN_PIVO_RPM;
 
-    float grausPercorridos = ((float)currentTicks * MM_POR_PULSO /
-                             (PI * DIST_RODAS_MM)) * 360.0f;
-    return calcularRPMPerfil(VELOCIDADE_MIN_PIVO_RPM, VELOCIDADE_GIRO_RPM,
-                            ANGULO_CURVA_GRAUS, RAMPA_CURVA_ACEL_GRAUS,
-                            RAMPA_CURVA_DESACEL_GRAUS, grausPercorridos,
-                            perfilAtivo());
+    float arcoPercorridoMm = currentTicks * MM_POR_PULSO;
+    float grausPercorridos = (arcoPercorridoMm / (PI * DIST_RODAS_MM)) * 360.0f;
+    float grausRestantes = ANGULO_CURVA_GRAUS - grausPercorridos;
+
+    float rpmAlvo = VELOCIDADE_GIRO_RPM;
+
+    if (grausPercorridos < RAMPA_CURVA_ACEL_GRAUS) {
+        float fator = grausPercorridos / RAMPA_CURVA_ACEL_GRAUS;
+        rpmAlvo = VELOCIDADE_MIN_PIVO_RPM + (VELOCIDADE_GIRO_RPM - VELOCIDADE_MIN_PIVO_RPM) * fator;
+    } else if (grausRestantes < RAMPA_CURVA_DESACEL_GRAUS) {
+        float fator = grausRestantes / RAMPA_CURVA_DESACEL_GRAUS;
+        if (fator < 0.0f) fator = 0.0f;
+        rpmAlvo = VELOCIDADE_MIN_PIVO_RPM + (VELOCIDADE_GIRO_RPM - VELOCIDADE_MIN_PIVO_RPM) * fator;
+    }
+
+    if (rpmAlvo < VELOCIDADE_MIN_PIVO_RPM) rpmAlvo = VELOCIDADE_MIN_PIVO_RPM;
+    return rpmAlvo;
 }
 
 // =========================================================================
@@ -423,14 +427,14 @@ void processarControleMovimento(uint32_t now) {
         g_desbalStartTime = 0;
     }
 
-    // 3. Cálculo de Velocidade via Perfil ativo (Trapezoidal ou S-Curve)
+    // 3. Cálculo de Velocidade via Perfil Trapezoidal
     float targetRpmM1 = 0.0f;
     float targetRpmM2 = 0.0f;
 
     if (g_emLinhaReta) {
-        float rpmPerfil = calcularRPMPerfilReta(avgTicks, g_targetTicks);
-        targetRpmM1 = rpmPerfil;
-        targetRpmM2 = rpmPerfil;
+        float rpmTrapezio = calcularRPMTrapezoidalReta(avgTicks, g_targetTicks);
+        targetRpmM1 = rpmTrapezio;
+        targetRpmM2 = rpmTrapezio;
 
         float out1 = pid1.compute(targetRpmM1, rpm1, dt);
         float out2 = pid2.compute(targetRpmM2, rpm2, dt);
@@ -463,9 +467,9 @@ void processarControleMovimento(uint32_t now) {
             progressoTicks = (int32_t)((yawAbs / g_anguloTotalGraus) * (float)g_targetTicks);
         }
 
-        float rpmPerfil = calcularRPMPerfilCurva(progressoTicks, g_targetTicks);
-                targetRpmM1 = (g_sentidoGiro > 0) ?  rpmPerfil : -rpmPerfil;
-                targetRpmM2 = (g_sentidoGiro > 0) ? -rpmPerfil :  rpmPerfil;
+        float rpmTrapezio = calcularRPMTrapezoidalCurva(progressoTicks, g_targetTicks);
+        targetRpmM1 = (g_sentidoGiro > 0) ?  rpmTrapezio : -rpmTrapezio;
+        targetRpmM2 = (g_sentidoGiro > 0) ? -rpmTrapezio :  rpmTrapezio;
 
         float out1 = pid1.compute(targetRpmM1, rpm1, dt);
         float out2 = pid2.compute(targetRpmM2, rpm2, dt);
@@ -492,8 +496,8 @@ void processarControleMovimento(uint32_t now) {
         g_lastPwm2 = (uint32_t)out2;
     }
 
-    // O RPM alvo que a telemetria deve reportar e' o do perfil ativo
-    // (rampa 20->55 RPM na reta, 20->20 no pivo), nao o fixo de cruzeiro/giro.
+    // O RPM alvo que a telemetria deve reportar e' o do perfil trapezoidal
+    // (rampa 20->55 RPM na reta, 20->25 no pivo), nao o fixo de cruzeiro/giro.
     g_rpmAlvo = (fabsf(targetRpmM1) + fabsf(targetRpmM2)) / 2.0f;
 }
 
@@ -714,8 +718,7 @@ void setup() {
     Serial.println("==============================================");
     Serial.printf("Periféricos: MCPWM (1MHz) + PCNT (4x Hardware)\n");
     Serial.printf("PPR Efetivo: %.0f | Dist/Pulso: %.4f mm\n", PPR_EFETIVO, MM_POR_PULSO);
-    Serial.printf("Perfil de Velocidade: %s (Acel: %.0fmm, Desacel: %.0fmm)\n",
-                  PROFIL_VELOCIDADE ? "S-Curve (smoothstep)" : "Trapezoidal",
+    Serial.printf("Perfil de Velocidade: Trapezoidal (Acel: %.0fmm, Desacel: %.0fmm)\n",
                   RAMPA_ACEL_DIST_MM, RAMPA_DESACEL_DIST_MM);
     Serial.println("----------------------------------------------");
 

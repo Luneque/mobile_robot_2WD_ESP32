@@ -185,12 +185,6 @@
 #define RAMPA_CURVA_ACEL_GRAUS    10.0f // Acelera nos primeiros 10 graus
 #define RAMPA_CURVA_DESACEL_GRAUS 15.0f // Desacelera nos ultimos 15 graus
 
-// Perfil de velocidade: 0 = trapezoidal (comportamento atual), 1 = S-curve
-// (smoothstep com as mesmas rampas). Mudar exige rebuild; veja
-// docs/PERFIS_VELOCIDADE.md (M2/M3). O modo 0 tem regressao automatizada
-// contra a formula antiga nos testes nativos.
-#define PROFIL_VELOCIDADE 0
-
 // ==========================================
 // 6. REGRAS DE SEGURANÇA, WATCHDOG E TELEMETRIA
 // ==========================================
