@@ -22,6 +22,7 @@
 #include <WiFi.h>
 #include <esp_now.h>
 #include <esp_wifi.h>
+#include <esp_idf_version.h>
 
 #include "config.h"
 
@@ -161,11 +162,13 @@ private:
         Serial.println(cmd);
     }
 
-    // Callback de confirmação de envio. No ESP-IDF v5 a assinatura do callback
-        // de RECEPÇÃO mudou para (esp_now_recv_info_t*, data, len), mas o de ENVIO
-        // continua (mac_addr, status) — veja o typedef esp_now_send_cb_t em
-        // esp_now.h do core 3.1.2 / IDF 5.3. O guard acima vale só para onRecv.
-        static void onSent(const uint8_t* mac, esp_now_send_status_t status) {
+    // A assinatura do callback de envio mudou no ESP-IDF 5.5:
+    // até 5.4 recebe o MAC; a partir de 5.5 recebe wifi_tx_info_t.
+    #if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 5, 0)
+    static void onSent(const wifi_tx_info_t* info, esp_now_send_status_t status) {
+    #else
+    static void onSent(const uint8_t* mac, esp_now_send_status_t status) {
+    #endif
         EspNowLink* self = _instance;
         if (!self) return;
         self->_lastSendOk = (status == ESP_NOW_SEND_SUCCESS);
