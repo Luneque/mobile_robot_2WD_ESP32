@@ -50,7 +50,7 @@
 #define WIFI_HTTP_PORT          80
 #endif
 #ifndef WIFI_WS_PORT
-#define WIFI_WS_PORT            81
+#define WIFI_WS_PORT            8080
 #endif
 #ifndef WIFI_CONNECT_TIMEOUT_MS
 #define WIFI_CONNECT_TIMEOUT_MS 10000   // 10 s de timeout na conexão
@@ -461,7 +461,7 @@ function pushPoint(k, label, ...vals){
 // ---- WebSocket ----
 let ws;
 function connect(){
-  ws = new WebSocket('ws://'+location.hostname+':81/');
+  ws = new WebSocket('ws://'+location.hostname+':8080/');
   ws.onopen  = ()=>{ setConn(true); };
   ws.onclose = ()=>{ setConn(false); setTimeout(connect,3000); };
   ws.onerror = ()=>{ ws.close(); };
@@ -623,7 +623,7 @@ public:
         Serial.print(F("[HTTP] Servidor na porta "));
         Serial.println(WIFI_HTTP_PORT);
 
-        // Inicia WebSocket na porta 81
+        // Inicia WebSocket na porta 8080
         _ws.begin();
         _ws.onEvent([this](uint8_t num, WStype_t type, uint8_t* payload, size_t length) {
             _onWsEvent(num, type, payload, length);
