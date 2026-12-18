@@ -1,5 +1,5 @@
 /**
- * wifi_telemetry.h — Driver de telemetria Wi-Fi para firmware V4 do robô 2WD
+ * wifi_telemetry.h — Driver de telemetria Wi-Fi do robô 2WD V5
  *
  * Dependências (instalar via Arduino Library Manager):
  *   - "WebSockets" by Markus Sattler (arduinoWebSockets) — WebSocketsServer.h
@@ -50,7 +50,7 @@
 #define WIFI_HTTP_PORT          80
 #endif
 #ifndef WIFI_WS_PORT
-#define WIFI_WS_PORT            8080
+#define WIFI_WS_PORT            81
 #endif
 #ifndef WIFI_CONNECT_TIMEOUT_MS
 #define WIFI_CONNECT_TIMEOUT_MS 10000   // 10 s de timeout na conexão
@@ -98,7 +98,7 @@ static const char DASHBOARD_HTML[] PROGMEM = R"rawliteral(
 <head>
 <meta charset="UTF-8"/>
 <meta name="viewport" content="width=device-width,initial-scale=1.0"/>
-<title>Robô 2WD — Telemetria V4</title>
+<title>Robô 2WD — Telemetria V5</title>
 <script src="/chartjs.min.js"></script>
 <style>
   *{box-sizing:border-box;margin:0;padding:0}
@@ -153,7 +153,7 @@ static const char DASHBOARD_HTML[] PROGMEM = R"rawliteral(
 </style>
 </head>
 <body>
-<h1>🤖 Robô 2WD — Telemetria V4</h1>
+<h1>🤖 Robô 2WD — Telemetria V5</h1>
 
 <div id="statusBar">
   <div id="dot"></div>
@@ -287,9 +287,9 @@ function drawMap() {
   if (!canvas) return;
   const ctx = canvas.getContext('2d');
   const w = canvas.width, h = canvas.height;
-  
+
   ctx.clearRect(0, 0, w, h);
-  
+
   // Grade de fundo suave (100mm por quadrícula)
   ctx.save();
   ctx.strokeStyle = '#161b22';
@@ -300,13 +300,13 @@ function drawMap() {
   const viewW = 700, viewH = 700;
   const scale = Math.min((w - 2 * margin) / viewW, (h - 2 * margin) / viewH);
   const cx = 250, cy = 250;   // centro da visão, em mm
-  
+
   // Transformação: X cresce para a direita, Y cresce para cima
   // (o canvas tem Y para baixo, daí o sinal negativo)
   function toScreen(x, y) {
     return { x: w / 2 + (x - cx) * scale, y: h / 2 - (y - cy) * scale };
   }
-  
+
   // Linhas de grade
   ctx.strokeStyle = '#21262d';
   for (let gx = -100; gx <= 600; gx += 100) {
@@ -317,7 +317,7 @@ function drawMap() {
     const p1 = toScreen(-100, gy), p2 = toScreen(600, gy);
     ctx.beginPath(); ctx.moveTo(p1.x, p1.y); ctx.lineTo(p2.x, p2.y); ctx.stroke();
   }
-  
+
   // 1. Quadrado Ideal (500x500 mm) em Azul tracejado.
   // Sequência definida do trajeto (giro à esquerda / anti-horário):
   // Início (500,0) -> L1 (500,500) -> L2 (0,500) -> L3 (0,0) -> Início
@@ -325,7 +325,7 @@ function drawMap() {
   const pL1     = toScreen(500, 500);
   const pL2     = toScreen(0, 500);
   const pL3     = toScreen(0, 0);
-  
+
   ctx.strokeStyle = '#388bfd';
   ctx.lineWidth = 2;
   ctx.setLineDash([6, 4]);
@@ -337,7 +337,7 @@ function drawMap() {
   ctx.closePath();
   ctx.stroke();
   ctx.setLineDash([]);
-  
+
   // Rótulo dos Vértices ideais
   ctx.fillStyle = '#58a6ff';
   ctx.font = '10px "Segoe UI", sans-serif';
@@ -345,7 +345,7 @@ function drawMap() {
   ctx.fillText('L1 (500,500)', pL1.x - 15, pL1.y - 8);
   ctx.fillText('L2 (0,500)', pL2.x - 20, pL2.y - 8);
   ctx.fillText('L3 (0,0)', pL3.x - 20, pL3.y + 16);
-  
+
   // 2. Trajetória Real Percorrida (Rastro Verde)
   if (trajectory.length > 1) {
     ctx.strokeStyle = '#3fb950';
@@ -359,16 +359,16 @@ function drawMap() {
     }
     ctx.stroke();
   }
-  
+
   // 3. Posição Atual do Robô (Ponto Laranja com vetor de orientação)
   const curPos = toScreen(posX, posY);
-  
+
   // Triângulo ou Círculo indicador do Robô
   ctx.fillStyle = '#f0883e';
   ctx.beginPath();
   ctx.arc(curPos.x, curPos.y, 6, 0, Math.PI * 2);
   ctx.fill();
-  
+
   // Vetor de direção (orientação do robô)
   const headingRad = (curHeadingDeg * Math.PI) / 180.0;
   const arrowLen = 18;
@@ -380,13 +380,13 @@ function drawMap() {
   ctx.moveTo(curPos.x, curPos.y);
   ctx.lineTo(arrowX, arrowY);
   ctx.stroke();
-  
+
   // Coordenadas em texto
   ctx.fillStyle = '#c9d1d9';
   ctx.font = '11px "Segoe UI", monospace';
   ctx.fillText(`X: ${posX.toFixed(0)} mm | Y: ${posY.toFixed(0)} mm`, 10, 20);
   ctx.fillText(`θ: ${(curHeadingDeg % 360.0).toFixed(1)}°`, 10, 36);
-  
+
   ctx.restore();
 }
 
@@ -460,22 +460,39 @@ function pushPoint(k, label, ...vals){
 
 // ---- WebSocket ----
 let ws;
+let wsRetryTimer = 0;
+let lastTelemetryAt = 0;
 function connect(){
-  ws = new WebSocket('ws://'+location.hostname+':8080/');
+  if (ws && (ws.readyState === WebSocket.CONNECTING || ws.readyState === WebSocket.OPEN)) return;
+  const scheme = location.protocol === 'https:' ? 'wss://' : 'ws://';
+  ws = new WebSocket(scheme + location.hostname + ':81/');
   ws.onopen  = ()=>{ setConn(true); };
-  ws.onclose = ()=>{ setConn(false); setTimeout(connect,3000); };
-  ws.onerror = ()=>{ ws.close(); };
+  ws.onclose = ()=>{ setConn(false); scheduleReconnect(); };
+  ws.onerror = ()=>{ setConn(false); };
   ws.onmessage = e=>{ try{ handle(JSON.parse(e.data)); }catch(_){} };
+}
+function scheduleReconnect(){
+  if (wsRetryTimer) return;
+  wsRetryTimer = setTimeout(()=>{ wsRetryTimer = 0; connect(); },3000);
 }
 function setConn(on){
   document.getElementById('dot').className     = on?'on':'';
-  document.getElementById('connTxt').textContent = on?'Conectado':'Desconectado';
+  const age = lastTelemetryAt ? Math.floor((Date.now()-lastTelemetryAt)/1000) : null;
+  document.getElementById('connTxt').textContent = on
+    ? (age === null ? 'WebSocket conectado · aguardando telemetria' : 'Telemetria há '+age+' s')
+    : 'WebSocket desconectado · reconectando';
 }
-function sendCmd(cmd){ if(ws && ws.readyState===1) ws.send(cmd); }
+setInterval(()=>{ if (ws && ws.readyState===WebSocket.OPEN) setConn(true); },1000);
+function sendCmd(cmd){
+  if(ws && ws.readyState===WebSocket.OPEN) ws.send(cmd);
+  else alert('Dashboard sem conexão WebSocket. Verifique o Wi-Fi e recarregue a página.');
+}
 
 // Badge colorido por estado
 const STATE_CLS = ['RETA','PIVO','AGUARDO','CONCLUIDO','EMERGENCIA','FALHA','PAUSA'];
 function handle(d){
+  lastTelemetryAt = Date.now();
+  setConn(true);
   // Atualizar badge
   const badge = document.getElementById('badge');
   badge.textContent = d.st;
@@ -704,9 +721,16 @@ public:
         doc["sr"] = roundf(pkt.secMs * 10.0f) / 10.0f;   // pior bloco (ms)
         doc["si"] = pkt.secId;                            // id do pior bloco
 
-        String json;
-        serializeJson(doc, json);
-        _ws.broadcastTXT(json);
+        // Arduino Core 3.1.x (String::operator=(const char*)) chama strlen()
+        // sem tratar nullptr. O Writer de String do ArduinoJson começa com
+        // str = nullptr, causando LoadProhibited ao serializar a primeira
+        // amostra. Buffer fixo evita essa incompatibilidade e limita o uso de
+        // heap na tarefa de rede.
+        char json[512];
+        const size_t jsonLen = serializeJson(doc, json, sizeof(json));
+        if (jsonLen > 0 && jsonLen < sizeof(json)) {
+            _ws.broadcastTXT((uint8_t*)json, jsonLen);
+        }
         xSemaphoreGive(_mutexRede);
     }
 

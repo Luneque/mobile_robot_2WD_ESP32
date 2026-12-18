@@ -3,8 +3,8 @@
 ---
 
 > [!IMPORTANT]
-> **Versão Oficial Atual: Versão 4 (`firmware_robo2wd_v4/`)**  
-> As implementações anteriores (Versão 1 por software, Versão 2 bloqueante e Versão 3 com fio/serial) foram arquivadas no diretório [`legacy/`](file:///C:/Users/luneque.junior/Projetos_IA/Teste_car_0/legacy/) para histórico de engenharia e rastreabilidade técnica.
+> **Versão ativa: Versão 5 (`firmware_robo2wd_v5/`), iniciada sobre a base funcional V4**
+> A versão anterior funcional, V4, está preservada em [`legacy/firmware_robo2wd_v4/`](../legacy/firmware_robo2wd_v4/) como referência de recuperação.
 
 ---
 
@@ -12,7 +12,7 @@
 
 Este projeto consiste em uma plataforma robótica móvel de tração diferencial (2WD) baseada no microcontrolador **ESP32-D0WD-V3**. O sistema executa trajetórias de alta precisão com realimentação em malha fechada (PID), perfil de velocidade trapezoidal, compensação de zona morta por feedforward e sincronismo dinâmico entre rodas (*cross-coupling*), integrado com uma IMU Bosch BMI160.
 
-A versão oficial do firmware (**Versão 4**) opera com:
+A versão ativa do firmware (**Versão 5**, baseline funcional V4) opera com:
 * **Conectividade Sem Fio e Telemetria em Tempo Real:** Wi-Fi Station, WebSocket Server com telemetria adaptativa (20 Hz em movimento / 2 Hz parado) e Dashboard Web embarcado em memória flash (servido em `http://robo.local/`), permitindo visualização de gráficos de alta frequência e disparo remoto sem cabos.
 * **Rede Fora do Laço de Controle:** a publicação de telemetria (WebSocket e ESP-NOW) roda em uma tarefa dedicada no core 0; o laço de controle apenas enfileira pacotes (`agendarTelemetria()`, sem espera) e nunca bloqueia no enlace. Se a fila encher, amostras de monitoração são descartadas — nunca se espera pelo peer. Um mutex serializa o acesso ao servidor Web/WebSocket.
 * **Gateway ESP-NOW:** Suporte a um microcontrolador auxiliar ESP32 para transmissão de telemetria sem necessidade de ponto de acesso Wi-Fi.
@@ -84,20 +84,20 @@ $$\text{PPR}_{\text{efetivo}} = 12 \text{ PPR} \times 90 \text{ (Redução)} \ti
 
 ---
 
-## 4. Arquitetura de Software da Versão 4 (Oficial)
+## 4. Arquitetura de Software da Versão 5 (baseline V4)
 
-A estrutura oficial reside em [`firmware_robo2wd_v4/`](file:///C:/Users/luneque.junior/Projetos_IA/Teste_car_0/firmware_robo2wd_v4/):
+A estrutura ativa reside em [`firmware_robo2wd_v5/`](../firmware_robo2wd_v5/):
 
 ### 4.1 Módulos do Sistema
-* **[`config.h`](file:///C:/Users/luneque.junior/Projetos_IA/Teste_car_0/firmware_robo2wd_v4/config.h):** Centraliza pinos, limites de pulso do ESC ($1150\,\mu\text{s}$ a $1850\,\mu\text{s}$), parâmetros cinemáticos (roda de 66 mm), distâncias de rampa, parâmetros do WDT e ganhos de fusão com a IMU (`IMU_KP_YAW_RETA = 2.0`) e sincronismo cruzado (`K_SYNC = 0.15`).
-* **[`wifi_telemetry.h`](file:///C:/Users/luneque.junior/Projetos_IA/Teste_car_0/firmware_robo2wd_v4/wifi_telemetry.h):** Driver de conectividade Wi-Fi Station, servidor WebSocket (porta 81) e servidor HTTP (porta 80). Contém o Dashboard Web embarcado em PROGMEM com gráficos Chart.js e visualizador 2D da trajetória em tempo real (HTML5 Canvas).
-* **[`imu_bmi160.h`](file:///C:/Users/luneque.junior/Projetos_IA/Teste_car_0/firmware_robo2wd_v4/imu_bmi160.h):** Driver nativo I2C (100 kHz — mais tolerante a EMI dos motores que 400 kHz; o driver usa `Wire.setTimeOut(5)` para uma transação perdida não travar o laço) para a IMU Bosch BMI160. Fornece calibração estática de *bias* do giroscópio, leitura direta do eixo Z (giro horário = Yaw positivo) e integração de ângulo de guinada (*Yaw*). O firmware usa o delta real de yaw (`deltaYaw = yawAtual − g_yawStartSeg`, capturado no início de cada segmento) para correção de rumo em retas (`IMU_KP_YAW_RETA = 2.0`). No pivô, a IMU atua pelo critério de parada (`|deltaYaw| ≥ (ânguloAlvo − PIVO_ANTECIPACAO_GRAUS)`, corte em ~85° com antecipação calibrada de 5,7°) com guarda mínima de 200 ticks (`MIN_TICKS_PIVO`) para evitar disparos prematuros por resíduo de yaw; o sincronismo cruzado é feito apenas pelos encoders. O acelerômetro é inicializado pelo driver (ODR 100 Hz, ±2 g), mas não é lido pelo firmware — apenas o utilitário `diag_i2c_bmi160` faz a leitura.
-* **[`motor_control_mcpwm.h`](file:///C:/Users/luneque.junior/Projetos_IA/Teste_car_0/firmware_robo2wd_v4/motor_control_mcpwm.h):** Gerador determinístico de PWM a 50 Hz com resolução de $1\,\mu\text{s}$ via timer de 1 MHz.
-* **[`encoder_reader_pcnt.h`](file:///C:/Users/luneque.junior/Projetos_IA/Teste_car_0/firmware_robo2wd_v4/encoder_reader_pcnt.h):** Decodificador de pulsos com filtro anti-glitch de 1000 ns e filtro exponencial de velocidade (EMA).
-* **[`pid_controller.h`](file:///C:/Users/luneque.junior/Projetos_IA/Teste_car_0/firmware_robo2wd_v4/pid_controller.h):** Controlador PID com anti-windup e feedforward proporcional à velocidade, obtido por interpolação da curva PWM×RPM medida em bancada (`diag_motor_curve`) e corrigido pelo fator de carga (`CURVA_FATOR_CARGA`).
+* **[`config.h`](../firmware_robo2wd_v5/config.h):** Centraliza pinos, limites de pulso do ESC ($1150\,\mu\text{s}$ a $1850\,\mu\text{s}$), parâmetros cinemáticos (roda de 66 mm), distâncias de rampa, parâmetros do WDT e ganhos de fusão com a IMU (`IMU_KP_YAW_RETA = 2.0`) e sincronismo cruzado (`K_SYNC = 0.15`).
+* **[`wifi_telemetry.h`](../firmware_robo2wd_v5/wifi_telemetry.h):** Driver de conectividade Wi-Fi Station, servidor WebSocket (porta 81) e servidor HTTP (porta 80). Contém o Dashboard Web embarcado em PROGMEM com gráficos Chart.js e visualizador 2D da trajetória em tempo real (HTML5 Canvas).
+* **[`imu_bmi160.h`](../firmware_robo2wd_v5/imu_bmi160.h):** Driver nativo I2C (100 kHz — mais tolerante a EMI dos motores que 400 kHz; o driver usa `Wire.setTimeOut(5)` para uma transação perdida não travar o laço) para a IMU Bosch BMI160. Fornece calibração estática de *bias* do giroscópio, leitura direta do eixo Z (giro horário = Yaw positivo) e integração de ângulo de guinada (*Yaw*). O firmware usa o delta real de yaw (`deltaYaw = yawAtual − g_yawStartSeg`, capturado no início de cada segmento) para correção de rumo em retas (`IMU_KP_YAW_RETA = 2.0`). No pivô, a IMU atua pelo critério de parada (`|deltaYaw| ≥ (ânguloAlvo − PIVO_ANTECIPACAO_GRAUS)`, corte em ~85° com antecipação calibrada de 5,7°) com guarda mínima de 200 ticks (`MIN_TICKS_PIVO`) para evitar disparos prematuros por resíduo de yaw; o sincronismo cruzado é feito apenas pelos encoders. O acelerômetro é inicializado pelo driver (ODR 100 Hz, ±2 g), mas não é lido pelo firmware — apenas o utilitário `diag_i2c_bmi160` faz a leitura.
+* **[`motor_control_mcpwm.h`](../firmware_robo2wd_v5/motor_control_mcpwm.h):** Gerador determinístico de PWM a 50 Hz com resolução de $1\,\mu\text{s}$ via timer de 1 MHz.
+* **[`encoder_reader_pcnt.h`](../firmware_robo2wd_v5/encoder_reader_pcnt.h):** Decodificador de pulsos com filtro anti-glitch de 1000 ns e filtro exponencial de velocidade (EMA).
+* **[`pid_controller.h`](../firmware_robo2wd_v5/pid_controller.h):** Controlador PID com anti-windup e feedforward proporcional à velocidade, obtido por interpolação da curva PWM×RPM medida em bancada (`diag_motor_curve`) e corrigido pelo fator de carga (`CURVA_FATOR_CARGA`).
 * **`telemetry_recorder.h`:** Gravador de telemetria em RAM (1700 amostras a 20 Hz, 85 s, 40 bytes por amostra), com dump por Serial (`d`) ou via WebSocket/ESP-NOW (`dump`). Permite testar o robô no solo sem cabo.
 * **`espnow_link.h`:** Enlace ESP-NOW com o gateway ESP32. Envia a telemetria em JSON (20 Hz em movimento / 2 Hz parado) e recebe comandos de texto. Compatível com ESP-IDF v4 e v5. O dump do gravador é devolvido pelo canal que recebeu o pedido.
-* **`firmware_robo2wd_v4.ino`:** Máquina de estados não-bloqueante (`ESTADO_AGUARDO_INICIO`, `ESTADO_EXECUTANDO_TRAJETORIA`, `ESTADO_CONCLUIDO`, `ESTADO_EMERGENCIA`), perfil trapezoidal, fusão sensorial IMU + Encoders e dispatch centralizado de comandos.
+* **`firmware_robo2wd_v5.ino`:** Máquina de estados não-bloqueante (`ESTADO_AGUARDO_INICIO`, `ESTADO_EXECUTANDO_TRAJETORIA`, `ESTADO_CONCLUIDO`, `ESTADO_EMERGENCIA`), perfil trapezoidal, fusão sensorial IMU + Encoders e dispatch centralizado de comandos.
 
 ### 4.2 Dinâmica do Perfil Trapezoidal
 * **Reta (500 mm nominais):**
@@ -112,7 +112,7 @@ A estrutura oficial reside em [`firmware_robo2wd_v4/`](file:///C:/Users/luneque.
 
 ---
 
-## 5. Guia Rápido de Operação e Comandos (Versão 4)
+## 5. Guia Rápido de Operação e Comandos (Versão 5)
 
 ### 5.1 Operação Sem Fio pelo Navegador (Recomendado)
 
@@ -180,34 +180,29 @@ O **dump do gravador é o registro de referência** do teste no solo; os demais 
 
 ## 6. Procedimento de Compilação e Gravação
 
-### 6.1 Compilação da Versão 4
+### 6.1 Compilação da Versão 5
 ```powershell
-& "C:\Program Files\Arduino IDE\resources\app\lib\backend\resources\arduino-cli.exe" compile --fqbn esp32:esp32:esp32 --export-binaries "C:\Users\luneque.junior\Projetos_IA\Teste_car_0\firmware_robo2wd_v4"
+$cli = "C:\Program Files\Arduino IDE\resources\app\lib\backend\resources\arduino-cli.exe"
+$cfg = "$env:LOCALAPPDATA\arduino2wd\arduino-cli.yaml"
+& $cli compile --config-file $cfg --fqbn esp32:esp32:esp32 --export-binaries .\firmware_robo2wd_v5
 ```
 
-**Ambiente de programação (15/12/2026):** `arduino-cli` 1.5.1 em
-`C:\Users\luneq\bin\arduino-cli.exe` (cópia do binário embutido no IDE) com
-config `C:\Users\luneq\AppData\Local\arduino2wd\arduino-cli.yaml`, apontando
-as bibliotecas para `C:\Users\luneq\AppData\Local\arduino2wd-user\libraries`
-(o sandbox não escreve em `Documents\Arduino`). Instaladas: **WebSockets 2.7.2**
-e **ArduinoJson 7.4.3**; o core **ESP32 3.1.2** já estava no `Arduino15`.
-Compilação verificada: firmware 1.156.632 B / 119.140 B RAM e gateway
-894.928 B / 44.500 B RAM. Partições: o `arduino-cli` lê o `partitions.csv`
-do sketch quando o esquema é `Custom` (`--board-options
-PartitionScheme=custom`), e o `partitions.bin` gerado tem app0 em
-0x010000/0x3C0000 (3,75 MB). O "Maximum is 16777216" do relatório é só o
-`upload.maximum_size` do board option custom; para ver 29%, use
-`--build-property upload.maximum_size=3932160`. Com `PartitionScheme=Default`
-o CSV do sketch é ignorado (app de 1,31 MB).
+**Ambiente usado na compilação V5 (18/12/2026):** Arduino CLI 1.6.0, instalado
+com o Arduino IDE, core ESP32 3.1.2, biblioteca WebSockets 2.7.2 e ArduinoJson
+7.4.3. A configuração local do CLI fica em
+`C:\Users\luneq\AppData\Local\arduino2wd\arduino-cli.yaml`; ela aponta as
+bibliotecas para `arduino2wd-user\libraries`.
 
-### 6.2 Gravação via `esptool.py` (fechar o monitor serial antes)
+### 6.2 Gravação pelo Arduino CLI (fechar o monitor serial antes)
 ```powershell
-& "C:\Users\luneque.junior\AppData\Local\Arduino15\packages\esp32\tools\esptool_py\5.3.1\esptool.exe" --chip esp32 --port COM9 --baud 921600 --before default-reset --after hard-reset write_flash -z --flash-mode dio --flash-freq 80m --flash-size 4MB 0x1000 "C:\Users\luneque.junior\Projetos_IA\Teste_car_0\firmware_robo2wd_v4\build\esp32.esp32.esp32\firmware_robo2wd_v4.ino.bootloader.bin" 0x8000 "C:\Users\luneque.junior\Projetos_IA\Teste_car_0\firmware_robo2wd_v4\build\esp32.esp32.esp32\firmware_robo2wd_v4.ino.partitions.bin" 0xe000 "C:\Users\luneque.junior\Projetos_IA\Teste_car_0\firmware_robo2wd_v4\build\esp32.esp32.esp32\boot_app0.bin" 0x10000 "C:\Users\luneque.junior\Projetos_IA\Teste_car_0\firmware_robo2wd_v4\build\esp32.esp32.esp32\firmware_robo2wd_v4.ino.bin"
+$cli = "C:\Program Files\Arduino IDE\resources\app\lib\backend\resources\arduino-cli.exe"
+$cfg = "$env:LOCALAPPDATA\arduino2wd\arduino-cli.yaml"
+& $cli upload --config-file $cfg --fqbn esp32:esp32:esp32 --port COM4 .\firmware_robo2wd_v5
 ```
 
 ## 2.1 Particionamento da flash (4 MB)
 
-Esquema sob medida em `firmware_robo2wd_v4/partitions.csv` (o Arduino copia o
+Esquema sob medida em `firmware_robo2wd_v5/partitions.csv` (o Arduino copia o
 CSV do sketch por cima do `default.csv`). Gravado no chip em 23/11/2026.
 
 | Partição | Tipo | Offset | Tamanho | Uso |
@@ -236,7 +231,7 @@ para o chip é o `partitions.bin`), mas para o número correto:
 
 ```bash
 arduino-cli compile --fqbn esp32:esp32:esp32 \
-  --build-property upload.maximum_size=3932160 firmware_robo2wd_v4
+  --build-property upload.maximum_size=3932160 firmware_robo2wd_v5
 # Sketch uses 1148411 bytes (29%) of program storage space. Maximum is 3932160 bytes.
 ```
 

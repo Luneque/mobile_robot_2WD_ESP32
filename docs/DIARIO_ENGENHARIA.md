@@ -541,6 +541,12 @@ Medição em bancada/solo com 4 pivôs: a **8,20 V** o giro real médio foi **90
 - **Formato:** `REC` + 17 campos = 18 tokens; linha típica 96 bytes, pior caso 142 (buffer 160). O logger WS (16 colunas) e o dashboard (19) seguem com seus formatos próprios — diferença agora documentada e travada por teste.
 - **Documentação:** cabeçalho do gravador, Revisão de Engenharia (itens 3.5 e 3.8) e TODO atualizados.
 
+## 📄 Atualização de Compatibilidade (18/12/2026)
+
+- **CI V5:** a compilação com o ESP32 Arduino core 3.3.12 revelou a alteração do callback de envio ESP-NOW no ESP-IDF 5.5: o primeiro argumento passou de `const uint8_t*` para `const wifi_tx_info_t*`. O ambiente local (core 3.1.2 / IDF 5.3) ainda usa a assinatura anterior.
+- **Correção:** callbacks do firmware V5 e do gateway agora selecionam a assinatura a partir de `ESP_IDF_VERSION`, mantendo compatibilidade com IDF 5.3 e 5.5+. A V4 arquivada permanece inalterada.
+- **Validação local:** firmware V5 compilado com core 3.1.2 (1.156.992 bytes de flash, 119.144 bytes de RAM); gateway compilado (894.928 bytes, 44.500 bytes de RAM). Testes Python (21) e nativos concluídos sem falhas. O CI do novo commit deve confirmar o core mais recente.
+
 ## 📄 Atualizações Recentes (27/11/2026)
 
 - **Diagnóstico da reta:** a reta isolada media 517–522 mm com alvo de 10.417 ticks (500 mm). O critério `atingiuMetaReta` cortava no alvo, mas o robô deslizava ~400 ticks (~20 mm) com os motores no neutro. Os encoders contavam corretamente — era inércia pós-corte, não erro de odometria.

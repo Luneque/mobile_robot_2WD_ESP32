@@ -1,7 +1,7 @@
 # Roteiro de Validação do Enlace ESP-NOW
 
 Validar a ponte **robô (ESP32) ↔ gateway (ESP32) ↔ PC**. Pré-requisito: o
-gateway compilado e gravado, e o robô com o firmware V4 (já validado em bancada).
+gateway compilado e gravado, e o robô com o firmware V5 (já validado em bancada).
 
 Tempo estimado: ~20 min.
 
@@ -12,7 +12,7 @@ Tempo estimado: ~20 min.
 - [ ] Um ESP32 auxiliar disponível (além do ESP32 do robô). O gateway **validado** foi um ESP-WROOM-32 clássico.
 - [ ] Cabo USB para o ESP32.
 - [ ] `gateway_espnow/gateway_espnow.ino` compilado (validado: 885.292 bytes, 67% flash).
-- [ ] Robô com o firmware V4 gravado e no Wi-Fi (`robo.local`).
+- [ ] Robô com o firmware V5 gravado e no Wi-Fi (`robo.local`).
 - [ ] Python com `pyserial` e `websockets`: `python -m pip install pyserial websockets rich`.
 
 Verifique as portas antes de começar:
@@ -41,7 +41,7 @@ DBG:Gateway pronto. Aguardando dados...
 ```
 
 5. Anote o **MAC**. Se quiser endereçamento dedicado (recomendado), cole-o em
-   `firmware_robo2wd_v4/config.h`:
+   `firmware_robo2wd_v5/config.h`:
 
 ```cpp
 #define ESPNOW_GATEWAY_MAC   {0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF}

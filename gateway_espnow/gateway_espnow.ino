@@ -30,6 +30,7 @@
 #include <WiFi.h>
 #include <esp_now.h>
 #include <esp_wifi.h>
+#include <esp_idf_version.h>
 
 // -------------------------------------------------------------------------
 // Configurações
@@ -78,13 +79,13 @@ void OnDataRecv(const uint8_t* mac_addr, const uint8_t* data, int len) {
 }
 
 // -------------------------------------------------------------------------
-// Callback: confirmação de envio ESP-NOW (gateway -> robô)
-// A assinatura do callback de ENVIO continua (mac, status) mesmo no ESP-IDF v5
-// (typedef esp_now_send_cb_t em esp_now.h do core 3.1.2 / IDF 5.3) — só o de
-// RECEPCÃO mudou para esp_now_recv_info_t. O guard abaixo ficou só para
-// compatibilidade com cores antigas (IDF 4.x), onde a assinatura era igual.
+// Callback de envio: o parâmetro mudou no ESP-IDF 5.5.
 // -------------------------------------------------------------------------
+#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 5, 0)
+void OnDataSent(const wifi_tx_info_t* info, esp_now_send_status_t status) {
+#else
 void OnDataSent(const uint8_t* mac_addr, esp_now_send_status_t status) {
+#endif
     if (status == ESP_NOW_SEND_SUCCESS) {
         Serial.println("DBG:CMD enviado com sucesso");
     } else {

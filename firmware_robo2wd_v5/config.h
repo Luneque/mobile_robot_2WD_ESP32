@@ -201,7 +201,7 @@
 // ==========================================
 #define WIFI_MDNS_NAME          "robo"      // Acessível como robo.local
 #define WIFI_HTTP_PORT          80          // Porta do servidor HTTP (dashboard)
-#define WIFI_WS_PORT            8080          // Porta do servidor WebSocket (telemetria)
+#define WIFI_WS_PORT            81            // Porta do servidor WebSocket (telemetria)
 #define WIFI_CONNECT_TIMEOUT_MS 10000       // Timeout de conexão Wi-Fi (10s)
 // Telemetria adaptativa: o loop de controle roda a 50 Hz (20 ms) e o envio
 // WebSocket e bloqueante, então a taxa acompanha o estado do robo.
