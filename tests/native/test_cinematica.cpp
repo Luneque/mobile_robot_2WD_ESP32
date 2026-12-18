@@ -6,7 +6,7 @@
 // e o codigo que vai para o robo.
 //
 // Roda em tests/native/rodar.py (ou direto: g++ -I tests/native -I
-// firmware_robo2wd_v4 test_cinematica.cpp -o t && ./t).
+// firmware_robo2wd_v5 test_cinematica.cpp -o t && ./t).
 
 #include <cstdio>
 #include <cmath>

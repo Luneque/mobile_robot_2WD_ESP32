@@ -911,12 +911,15 @@ void loop() {
         esp_task_wdt_reset();
     }
 
-    // Envio periódico de telemetria sem fio (adaptativo: 20 Hz em movimento)
-    if (estadoAtual != ESTADO_FALHA_HARDWARE) {
-        _tSec = micros();
-        enviarTelemetria(now);          // so' enfileira; a tarefa de rede publica
-        marcarSecao(2, _tSec);          // seção 2: telemetria (enfileirada)
+    // A telemetria continua ativa em falha de hardware para o dashboard
+    // conseguir mostrar o estado, a bateria e o diagnóstico do corte.
+    _tSec = micros();
+    enviarTelemetria(now);              // so' enfileira; tarefa de rede publica
+    marcarSecao(2, _tSec);              // seção 2: telemetria (enfileirada)
 
+    // Gravação e monitoramento de bateria ficam suspensos na falha latched,
+    // mas o canal remoto continua disponível para diagnóstico.
+    if (estadoAtual != ESTADO_FALHA_HARDWARE) {
         _tSec = micros();
         gravarAmostraRecorder(now);
         marcarSecao(3, _tSec);       // seção 3: gravador em RAM

@@ -26,7 +26,7 @@ import gateway_espnow          # noqa: E402
 import robo_ws_logger          # noqa: E402
 
 FIXTURE = RAIZ / "tests" / "fixtures" / "dump_exemplo.txt"
-FIRMWARE = RAIZ / "firmware_robo2wd_v4"
+FIRMWARE = RAIZ / "firmware_robo2wd_v5"
 
 
 class TestReplayDump(unittest.TestCase):
@@ -116,7 +116,7 @@ class TestConsistenciaDeFormato(unittest.TestCase):
         src = (FIRMWARE / "wifi_telemetry.h").read_text(encoding="utf-8")
         self.assertIn('doc["yawAbs"]', src, "firmware não emite mais yawAbs no WebSocket")
         # No .ino o JSON e montado com aspas escapadas: \"yawAbs\"
-        ino = (FIRMWARE / "firmware_robo2wd_v4.ino").read_text(encoding="utf-8")
+        ino = (FIRMWARE / "firmware_robo2wd_v5.ino").read_text(encoding="utf-8")
         self.assertIn('yawAbs', ino, "firmware não envia mais o rumo global no ESP-NOW")
         self.assertIn('pkt.yawAbs', ino, "pacote de telemetria sem o rumo global")
 
@@ -128,6 +128,16 @@ class TestConsistenciaDeFormato(unittest.TestCase):
         src = (FIRMWARE / "wifi_telemetry.h").read_text(encoding="utf-8")
         self.assertNotIn("https://", src, "dashboard voltou a depender de recurso externo")
         self.assertIn('/chartjs.min.js', src)
+
+    def test_porta_websocket_do_dashboard_bate_com_servidor(self):
+        config = (FIRMWARE / "config.h").read_text(encoding="utf-8")
+        dashboard = (FIRMWARE / "wifi_telemetry.h").read_text(encoding="utf-8")
+        servidor = re.search(r"#define WIFI_WS_PORT\s+(\d+)", config)
+        cliente = re.search(r"location\.hostname \+ ':(\d+)/'", dashboard)
+        self.assertIsNotNone(servidor, "porta WebSocket não definida no config.h")
+        self.assertIsNotNone(cliente, "porta WebSocket do dashboard não encontrada")
+        self.assertEqual(servidor.group(1), cliente.group(1),
+                         "dashboard e servidor WebSocket usam portas diferentes")
 
 
 class TestDashboardJS(unittest.TestCase):

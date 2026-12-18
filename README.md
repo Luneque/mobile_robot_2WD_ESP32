@@ -1,4 +1,4 @@
-# Plataforma Robótica Diferencial 2WD — ESP32 (Versão 4 Oficial)
+# Plataforma Robótica Diferencial 2WD — ESP32 (Versão 5)
 
 Este repositório contém o firmware embarcado, as ferramentas de diagnóstico, monitoramento sem fio e a documentação de engenharia para um robô móvel de tração diferencial (2WD) baseado no microcontrolador **ESP32-D0WD-V3**.
 
@@ -7,12 +7,13 @@ O sistema executa com extrema repetibilidade e controle em malha fechada uma tra
 ---
 
 > [!IMPORTANT]
-> **Versão Oficial Homologada: `firmware_robo2wd_v4/` (Versão 4)**  
-> As implementações anteriores (V1 por software, V2 bloqueante e V3 com fio/serial) foram preservadas na pasta [`legacy/`](file:///C:/Users/luneque.junior/Projetos_IA/Teste_car_0/legacy/) para histórico de engenharia.
+> **Versão ativa: `firmware_robo2wd_v5/` (em desenvolvimento, baseada na V4 homologada)**
+> A V4 funcional foi preservada em [`legacy/firmware_robo2wd_v4/`](legacy/firmware_robo2wd_v4/). A V5 começa como cópia dessa base validada; mudanças futuras devem ocorrer apenas na pasta V5.
+> As implementações anteriores (V1 por software, V2 bloqueante e V3 com fio/serial) foram preservadas na pasta [`legacy/`](legacy/) para histórico de engenharia.
 
 ---
 
-## 🚀 Destaques da Versão 4 (Oficial)
+## 🚀 Base funcional herdada da Versão 4
 
 * **Conectividade Sem Fio e Telemetria em Tempo Real:**
   * **Wi-Fi Station & WebSocket Server (telemetria adaptativa: 20 Hz em movimento / 2 Hz parado):** Transmissão contínua de telemetria completa (RPM alvo/real, pulsos de encoders, ângulo de Yaw da IMU, comandos PWM e estados da FSM).
@@ -41,7 +42,7 @@ O sistema executa com extrema repetibilidade e controle em malha fechada uma tra
 
 ```
 Teste_car_0/
-├── firmware_robo2wd_v4/       # [OFICIAL] Código-fonte ativo da Versão 4
+├── firmware_robo2wd_v5/       # [ATIVA] Desenvolvimento da Versão 5
 │   ├── config.h               # Cinemática, ganhos, limites, Wi-Fi e portas de rede
 │   ├── secrets.h              # Credenciais de rede local (ignorado pelo git)
 │   ├── wifi_telemetry.h       # Driver Wi-Fi, servidor WebSocket e Dashboard HTML PROGMEM
@@ -50,7 +51,7 @@ Teste_car_0/
 │   ├── imu_bmi160.h           # Driver I2C nativo para IMU Bosch BMI160
 │   ├── pid_controller.h       # PID com feedforward por velocidade e Anti-Windup
 │   ├── telemetry_recorder.h   # Gravador de telemetria em RAM (dump serial/WebSocket)
-│   └── firmware_robo2wd_v4.ino# FSM não-bloqueante, partida remota e telemetria 5Hz
+│   └── firmware_robo2wd_v5.ino# Firmware V5, iniciado a partir da base V4
 ├── gateway_espnow/            # [GATEWAY] Firmware do gateway ESP32 (Ponte ESP-NOW <-> USB)
 │   └── gateway_espnow.ino
 ├── robo_monitor/              # [FERRAMENTAS PC] Scripts de recepção e análise de dados
@@ -63,14 +64,16 @@ Teste_car_0/
 ├── legacy/                    # [LEGADO] Versões históricas preservadas
 │   ├── firmware_robo2wd/      # Versão 1: LEDC + Interrupções de software (ISRs)
 │   ├── firmware_robo2wd_v2/   # Versão 2: MCPWM + PCNT em loops bloqueantes
-│   └── firmware_robo2wd_v3/   # Versão 3: FSM + Perfil Trapezoidal + IMU (com fio/serial)
+│   ├── firmware_robo2wd_v3/   # Versão 3: FSM + Perfil Trapezoidal + IMU (com fio/serial)
+│   └── firmware_robo2wd_v4/   # Versão 4: baseline funcional com Wi-Fi/dashboard
 ├── diag_pcnt/                 # Utilitário de diagnóstico e calibração de encoders em hardware
 ├── diag_i2c_bmi160/           # Utilitário de diagnóstico I2C e leitura da IMU BMI160
 ├── calib_imu_polaridade/      # Ferramenta de validação da polaridade do eixo Z da IMU
 ├── diag_motor_curve/          # Utilitário de bancada: curva PWM x RPM dos motores
 ├── diag_encoders/             # [LEGADO V1] Utilitário de teste de encoders (pinout GPIO 23/22)
 └── docs/                      # Documentação técnica e de engenharia
-    ├── FSD.md                 # Especificação Funcional Definitiva (v4.0.0 em PT-BR)
+    ├── FSD.md                 # Especificação funcional herdada da V4 (v4.0.0)
+    ├── INICIO_V5.md           # Estado inicial e critérios de referência da V5
     ├── MANUAL_TECNICO.md      # Manual completo de pinagem, cinemática, operação e compilação
     ├── ROTEIRO_ESPNOW.md      # Validação da ponte robô <-> gateway ESP32
     ├── REVISAO_ENGENHARIA.md  # Auditoria de código × doc e plano de melhorias
@@ -97,11 +100,12 @@ Teste_car_0/
 
 ## 📖 Documentação Completa
 
-* 📄 **[Manual Técnico e de Operação](file:///C:/Users/luneque.junior/Projetos_IA/Teste_car_0/docs/MANUAL_TECNICO.md)**
-* 📄 **[Especificação Funcional (FSD v4.0)](file:///C:/Users/luneque.junior/Projetos_IA/Teste_car_0/docs/FSD.md)**
-* 📄 **[Roteiro de Validação do Enlace ESP-NOW](file:///C:/Users/luneque.junior/Projetos_IA/Teste_car_0/docs/ROTEIRO_ESPNOW.md)**
-* 📄 **[Diário de Engenharia](file:///C:/Users/luneque.junior/Projetos_IA/Teste_car_0/docs/DIARIO_ENGENHARIA.md)**
-* 📄 **[Revisão de Engenharia](file:///C:/Users/luneque.junior/Projetos_IA/Teste_car_0/docs/REVISAO_ENGENHARIA.md)** — auditoria de código × documentação e plano de melhorias
+* 📄 **[Estado inicial da V5](docs/INICIO_V5.md)**
+* 📄 **[Manual Técnico e de Operação](docs/MANUAL_TECNICO.md)**
+* 📄 **[Especificação Funcional da V4 (histórica)](docs/FSD.md)**
+* 📄 **[Roteiro de Validação do Enlace ESP-NOW](docs/ROTEIRO_ESPNOW.md)**
+* 📄 **[Diário de Engenharia](docs/DIARIO_ENGENHARIA.md)**
+* 📄 **[Revisão de Engenharia da V4](docs/REVISAO_ENGENHARIA.md)**
 
 ## 📄 Atualizações Recentes (27/11/2026 — frenagem ativa)
 

@@ -1,7 +1,6 @@
 # TODO — Projeto Robô 2WD (Teste_car_0)
 
-Revisão completa do estado do projeto em **27/11/2026**, após a calibração de
-antecipação de parada (reta e pivô). Revisão anterior: 19/11/2026, commit `3ca004f`.
+A lista de tarefas abaixo foi revisada originalmente em **27/11/2026**. O estado inicial da V5 e o teste mais recente do quadrado, realizado em 18/12/2026, estão registrados em [docs/INICIO_V5.md](docs/INICIO_V5.md).
 
 Legenda de prioridade: **[P1]** bloqueia ou degrada a operação · **[P2]** qualidade/robustez · **[P3]** higiene/evolução.
 
@@ -9,7 +8,7 @@ Legenda de prioridade: **[P1]** bloqueia ou degrada a operação · **[P2]** qua
 
 ## 1. Estado Atual (resumo)
 
-- **Firmware oficial:** `firmware_robo2wd_v4/` (v4.0.0). Compila: **1.150.039 bytes (29%)** flash, **121.232 bytes (36%)** RAM.
+- **Firmware ativo:** `firmware_robo2wd_v5/` (baseline funcional V4; V5 em desenvolvimento). A V4 está preservada em `legacy/firmware_robo2wd_v4/`.
 - **Últimos testes em solo válidos** (27/11/2026, bateria ~7,7–8,0 V):
 
   | Métrica | Valor | Alvo |
@@ -90,7 +89,7 @@ Legenda de prioridade: **[P1]** bloqueia ou degrada a operação · **[P2]** qua
      - `tests/native/test_cinematica.cpp` — 12 testes sobre os headers **reais** do firmware (a única dependência de Arduino é suprida pelo stub `tests/native/Arduino.h`): `MM_POR_PULSO`, ticks por reta de 500 mm (10417), ticks do pivô de 90° (1963), interpolação da curva PWM×RPM e o feedforward de 55 RPM sob carga. Roda com `python tests/native/rodar.py` (escolhe `CXX`, `ziglang` ou `g++`/`clang++`).
      - `tests/python/test_ferramentas.py` — 11 testes: replay do dump para CSV (colunas, valores, contagem) e consistência de formato entre dump, logger, gateway e dashboard. É a classe de bug que já quebrou de verdade (o replay falhou quando as colunas mudaram 12→13→14).
    - **CI:** `.github/workflows/ci.yml` com dois jobs — `testes` (Python + nativo) e `build` (compila o firmware do robô e o gateway via `arduino/compile-sketches`).
-   - Para viabilizar os testes nativos, `ticksParaMm()` e `ticksParaArcoPivo()` foram extraídas para `firmware_robo2wd_v4/robo_matematica.h` — **as fórmulas são idênticas** e o binário resultante tem o mesmo tamanho (1.123.859 bytes).
+   - Para viabilizar os testes nativos, `ticksParaMm()` e `ticksParaArcoPivo()` foram extraídas para `legacy/firmware_robo2wd_v4/robo_matematica.h` — **as fórmulas são idênticas** e o binário resultante tem o mesmo tamanho (1.123.859 bytes).
    - **O que falta para fechar o item:** testes do critério de corte do pivô (extrair `atingiuMetaPivo()`), do perfil trapezoidal e do `yawParaRumo()` do dashboard (JS). Os dois últimos exigem mais refactor; o do pivô é o mais valioso e o mais sensível (mexe no laço de controle).
    - **Atualização (17/11/2026):** `tests/native/test_pivo.cpp` criado — **17 testes** do critério de parada (guarda de 200 ticks, antecipação, fallback 1,15×, modo sem IMU e reta), incluindo **fixtures reais** dos quatro pivôs medidos no solo. `atingiuMetaReta()`/`atingiuMetaPivo()` extraídas para `robo_matematica.h`, com as expressões idênticas. Total: **29 testes nativos**.
    - **Atualização (19/11/2026):** `tests/python/test_ferramentas.py` — **15 testes**, incluindo `test_js_do_dashboard_compila` (compila o `<script>` do dashboard com `node --check`; um `)` a mais já quebrou o JS inteiro **em silêncio**) e `test_mapa_usa_o_rumo_real`.

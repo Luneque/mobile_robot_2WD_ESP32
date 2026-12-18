@@ -33,7 +33,7 @@ jobs:
 
       # O firmware precisa de secrets.h (SSID/senha), que fica fora do git.
       - name: Prepara secrets.h
-        run: cp firmware_robo2wd_v4/secrets.h.example firmware_robo2wd_v4/secrets.h
+        run: cp firmware_robo2wd_v5/secrets.h.example firmware_robo2wd_v5/secrets.h
 
       - name: Compila firmware do robô e do gateway
         uses: arduino/compile-sketches@v1.1.4
@@ -46,5 +46,5 @@ jobs:
             - name: WebSockets
             - name: ArduinoJson
           sketch-paths: |
-            - firmware_robo2wd_v4
+            - firmware_robo2wd_v5
             - gateway_espnow
