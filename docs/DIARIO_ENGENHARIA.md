@@ -547,6 +547,15 @@ Medição em bancada/solo com 4 pivôs: a **8,20 V** o giro real médio foi **90
 - **Correção:** callbacks do firmware V5 e do gateway agora selecionam a assinatura a partir de `ESP_IDF_VERSION`, mantendo compatibilidade com IDF 5.3 e 5.5+. A V4 arquivada permanece inalterada.
 - **Validação local:** firmware V5 compilado com core 3.1.2 (1.156.992 bytes de flash, 119.144 bytes de RAM); gateway compilado (894.928 bytes, 44.500 bytes de RAM). Testes Python (21) e nativos concluídos sem falhas. O CI do novo commit deve confirmar o core mais recente.
 
+## 📄 Feedforward por motor e quadrado V5 (22/12/2026)
+
+- **Compensação individual:** `pid_controller.h` passou a interpolar a curva PWM×RPM medida separadamente para M1/esquerdo e M2/direito. Cada PID recebe a curva do próprio motor; o controle de sincronismo por ticks permanece ativo. A curva individual foi medida para avanço; em ré o firmware ainda supõe simetria em torno do neutro.
+- **Gravação:** firmware V5 compilado e gravado/verificado no ESP32 pela COM4 antes do ensaio em solo; cabo USB desconectado durante o movimento.
+- **Quadrado pelo dashboard:** quatro retas e quatro pivôs concluídos (`CONCLUIDO`). O CSV `telemetria_1797984145443.csv` registra médias de reta por lado de 26,6–27,4 RPM em M1 e 26,9–27,7 RPM em M2; diferença média entre rodas de 0,2–0,4 RPM. PWM médio de M1 ficou 38–53 µs acima de M2, coerente com a compensação para curvas de motor distintas.
+- **Pivôs:** médias de módulo de RPM por lado ficaram próximas (M1 7,3–8,2; M2 7,5–8,1 RPM), mas este resumo do ciclo não isola o efeito causal da nova curva.
+- **Fechamento angular:** rumo real final +355,7° e rumo final por odometria +326,9°, diferença acumulada +28,7°. O teste sugere bom equilíbrio de RPM nas retas, mas não resolve a divergência IMU–odometria; não atribuí-la apenas à assimetria dos motores.
+- **Ressalva da telemetria:** os agregados acima cobrem todos os registros `RETA`/`PIVO`, inclusive rampas e desaceleração; são médias descritivas, não apenas do regime estacionário. Não houve nova medição física independente do fechamento do quadrado.
+
 ## 📄 Atualizações Recentes (27/11/2026)
 
 - **Diagnóstico da reta:** a reta isolada media 517–522 mm com alvo de 10.417 ticks (500 mm). O critério `atingiuMetaReta` cortava no alvo, mas o robô deslizava ~400 ticks (~20 mm) com os motores no neutro. Os encoders contavam corretamente — era inércia pós-corte, não erro de odometria.

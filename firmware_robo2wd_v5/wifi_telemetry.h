@@ -163,7 +163,10 @@ static const char DASHBOARD_HTML[] PROGMEM = R"rawliteral(
   <button class="btn" id="btnStart" onclick="sendCmd('start')">▶ START</button>
   <button class="btn" id="btnStop"  onclick="sendCmd('stop')" title="Interrompe a trajetória imediatamente">⏹ STOP</button>
   <button class="btn" id="btnReta"  onclick="sendCmd('t')" title="Uma reta de 500 mm, para no fim (diagnóstico de escala)">📏 Reta 500</button>
+  <button class="btn" id="btnRetaRe" onclick="sendCmd('b')" title="Uma reta de 500 mm em ré, para no fim (diagnóstico de escala)">↩ Reta 500 ré</button>
   <button class="btn" id="btnPivo"  onclick="sendCmd('g')" title="Um pivô de 90° no lugar, para no fim (diagnóstico de ângulo)">🔄 Pivô 90</button>
+  <button class="btn" id="btnPivo360" onclick="sendCmd('q')" title="Uma volta de 360° contínua no lugar (diagnóstico IMU × odometria)">⟳ Pivô 360</button>
+  <button class="btn" id="btnPivo360Horario" onclick="sendCmd('w')" title="Uma volta de 360° no sentido horário (diagnóstico IMU × odometria)">⟳ Pivô 360 horário</button>
   <button class="btn" id="btnCsv"   onclick="downloadCsv()">⬇ Download CSV</button>
   <button class="btn" id="btnDump"  onclick="sendCmd('dump')">🗒 Dump RAM</button>
 </div>
@@ -498,7 +501,8 @@ function handle(d){
   badge.textContent = d.st;
   badge.className   = STATE_CLS.includes(d.st) ? d.st : 'AGUARDO';
   // Atualizar segmento
-  document.getElementById('segTxt').textContent = 'Lado '+d.sd+' de '+d.of;
+  document.getElementById('segTxt').textContent = d.st === 'CONCLUIDO'
+    ? 'Concluído' : 'Lado '+d.sd+' de '+d.of;
   // Gráficos: só amostras de movimento. O robô publica telemetria a 2 Hz
   // quando está parado; empurrar essas amostras ociosas fazia a série sumir
   // para a esquerda. Numa nova execução, limpa o histórico e zera o tempo.
@@ -523,8 +527,11 @@ function handle(d){
   // Diagnostico: confere o rumo da IMU contra o da odometria e o bias do giroscopio
   atualizarDiag(d);
   // CSV buffer (limitado: uma sessao longa no dashboard nao pode crescer sem teto)
-  csvRows.push([d.ts,d.st,d.sd,d.of,d.yaw,d.yawAbs,d.yawOdom,d.diverg,d.gyroBias,
-                d.yawReal,d.inercia,
+  const inerciaOdom = (d.inerciaOdom!==undefined) ? d.inerciaOdom : 0;
+  const yawOdomFinal = d.yawOdom + inerciaOdom;
+  const divergFinal = d.yawReal - yawOdomFinal;
+  csvRows.push([d.ts,d.st,d.sd,d.of,d.yaw,d.yawAbs,d.yawOdom,inerciaOdom,yawOdomFinal,
+                d.diverg,divergFinal,d.gyroBias,d.yawReal,d.inercia,
                 d.r1,d.r2,d.t1,d.t2,d.tg,d.w1,d.w2,d.rt]);
   if (csvRows.length > 20000) csvRows.splice(0, csvRows.length - 20000);
 }
@@ -540,6 +547,9 @@ function atualizarDiag(d){
   const bias = (d.gyroBias!==undefined) ? d.gyroBias : NaN;
   const ine = (d.inercia!==undefined) ? d.inercia : 0;
   const real = (d.yawReal!==undefined) ? d.yawReal : (d.yawAbs + ine);
+  const ineOdm = (d.inerciaOdom!==undefined) ? d.inerciaOdom : 0;
+  const odmFinal = odm + ineOdm;
+  const divReal = real - odmFinal;
   // Limiar alto de proposito: a odometria subestima ~5 graus por pivo (escala
   // de distancia), entao a divergencia ACUMULADA passa de 5 graus mesmo com a
   // IMU saudavel. O alerta e' para divergencias grandes demais.
@@ -554,8 +564,10 @@ function atualizarDiag(d){
     'rumo corte <b style="color:#58a6ff">' + ((d.yawAbs||0).toFixed(1)) + '°</b> · ' +
     'inércia <b style="color:#f38021">' + (ine>=0?'+':'') + ine.toFixed(1) + '°</b> · ' +
     'rumo real <b style="color:#3fb950">' + (real>=0?'+':'') + real.toFixed(1) + '°</b> · ' +
-    'rumo odometria <b style="color:#a371f7">' + (isNaN(odm)?'—':odm.toFixed(1)) + '°</b> · ' +
-    'divergência <b style="color:' + cor + '">' + (isNaN(div)?'—':(div>=0?'+':'') + div.toFixed(1)) + '°</b>' +
+    'rumo odom corte <b style="color:#a371f7">' + (isNaN(odm)?'—':odm.toFixed(1)) + '°</b> · ' +
+    'rumo odom final <b style="color:#a371f7">' + (isNaN(odmFinal)?'—':odmFinal.toFixed(1)) + '°</b> · ' +
+    'dif. no corte <b style="color:' + cor + '">' + (isNaN(div)?'—':(div>=0?'+':'') + div.toFixed(1)) + '°</b>' +
+    ' · dif. real−odom <b style="color:#3fb950">' + (isNaN(divReal)?'—':(divReal>=0?'+':'') + divReal.toFixed(1)) + '°</b>' +
     (okDiv ? '' : ' ⚠') +
     ' &nbsp;|&nbsp; bias giro <b style="color:' + (okBias?'#3fb950':'#f85149') + '">' +
     (isNaN(bias)?'—':(bias>=0?'+':'') + bias.toFixed(2)) + ' °/s</b>' +
@@ -569,7 +581,7 @@ function atualizarDiag(d){
 let _urlCsvAnterior = null;   // revoga o blob anterior para nao vazar memoria
 function downloadCsv(){
   if(!csvRows.length){ alert('Sem dados ainda.'); return; }
-  const hdr = 'ts,estado,lado,totalLados,yaw,yawAbs,yawOdom,diverg,gyroBias,yawReal,inercia,rpm1,rpm2,ticks1,ticks2,ticksAlvo,pwm1,pwm2,rpmAlvo\n';
+  const hdr = 'ts,estado,lado,totalLados,yaw,yawAbs,yawOdom,inerciaOdom,yawOdomFinal,diverg,divergFinal,gyroBias,yawReal,inercia,rpm1,rpm2,ticks1,ticks2,ticksAlvo,pwm1,pwm2,rpmAlvo\n';
   const body = csvRows.map(r=>r.join(',')).join('\n');
   const blob = new Blob([hdr+body],{type:'text/csv'});
   if (_urlCsvAnterior) URL.revokeObjectURL(_urlCsvAnterior);
@@ -876,9 +888,18 @@ private:
                 } else if (cmd == "reta" || cmd == "t") {
                     _newCommand = true;   // reta unica de 500 mm (diagnostico)
                     _lastCmd    = 't';
+                } else if (cmd == "retare" || cmd == "b") {
+                    _newCommand = true;   // reta unica de 500 mm em re (diagnostico)
+                    _lastCmd    = 'b';
                 } else if (cmd == "pivo" || cmd == "g") {
                     _newCommand = true;   // pivo unico de 90 graus (diagnostico)
                     _lastCmd    = 'g';
+                } else if (cmd == "pivo360" || cmd == "q") {
+                    _newCommand = true;   // volta unica de 360 graus (diagnostico)
+                    _lastCmd    = 'q';
+                } else if (cmd == "pivo360r" || cmd == "w") {
+                    _newCommand = true;   // volta unica de 360 graus no sentido horario
+                    _lastCmd    = 'w';
                 } else if (cmd == "vbat" || cmd == "v") {
                     _newCommand = true;   // calibragem: "vbat <tensao_real>"
                     _lastCmd    = 'v';

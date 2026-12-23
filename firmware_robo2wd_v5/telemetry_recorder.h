@@ -19,7 +19,7 @@
  * Formato do dump (uma linha por amostra, 17 campos):
  *   REC,<ts>,<estado>,<lado>,<yaw>,<yawAbs>,<yawOdom>,<diverg>,<gyroBias>,
  *   <yawReal>,<rpm1>,<rpm2>,<ticks1>,<ticks2>,<ticksAlvo>,<pwm1>,<pwm2>,<rpmAlvo>
- * (yawReal = yawAbs + inerciaTotal; e' o mesmo rumo que o mapa do dashboard usa)
+ * yawReal e' capturado junto da amostra (yawAbs + inerciaTotal naquele instante).
  */
 
 #ifndef TELEMETRY_RECORDER_H
@@ -35,13 +35,9 @@
 #define REC_INTERVAL_MS     50      // 20 Hz de gravação
 #endif
 #ifndef REC_MAX_SAMPLES
-// 1700 amostras a 20 Hz = 85 s de teste.
-// O DRAM do ESP32 esta' no limite: cada amostra ocupa 40 bytes, entao o
-// buffer pesa 68 KB. As colunas de diagnostico (yawOdom/diverg/gyroBias)
-// acrescentaram 4 bytes por amostra; o buffer foi reduzido de 1984 para
-// 1700 amostras para caber. Se precisar de mais historico, reduza a
-// struct antes.
-#define REC_MAX_SAMPLES     1700
+// 1660 amostras a 20 Hz = 83 s de teste. O limite de 1700 estourou a DRAM
+// com a telemetria atual; estas 40 amostras liberam margem para o firmware.
+#define REC_MAX_SAMPLES     1660
 #endif
 
 // Tamanho do buffer de UMA linha de dump. A linha tem 17 colunas: medido com
@@ -64,7 +60,7 @@ static const char REC_CSV_HEADER[] __attribute__((used)) =
     "yaw_real_deg,rpm_esq,rpm_dir,ticks_esq,ticks_dir,ticks_alvo,pwm_esq_us,pwm_dir_us,rpm_alvo";
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Amostra gravada (compacta: 40 bytes)
+// Amostra gravada (44 bytes com alinhamento do ESP32)
 // ─────────────────────────────────────────────────────────────────────────────
 struct RecSample {
     uint32_t ts;        // millis() desde o boot
@@ -75,6 +71,7 @@ struct RecSample {
     int16_t  yawOdom;   // graus * 10 (rumo global por odometria dos encoders)
     int16_t  diverg;    // graus * 10 (yawAbs - yawOdom)
     int16_t  gyroBias;  // graus/s * 100 (bias residual medido no boot)
+    int16_t  yawReal;   // graus * 10 (yawAbs + inercia acumulada na amostra)
     int16_t  rpm1;      // RPM * 10
     int16_t  rpm2;      // RPM * 10
     int32_t  ticks1;
@@ -127,6 +124,7 @@ public:
     // Grava uma amostra se o intervalo mínimo já passou.
     void sample(uint32_t now, uint8_t estado, uint8_t lado,
                 float yaw, float yawAbs, float yawOdom, float diverg, float gyroBias,
+                float yawReal,
                 float rpm1, float rpm2,
                 int32_t ticks1, int32_t ticks2, int32_t ticksAlvo,
                 uint32_t pwm1, uint32_t pwm2, float rpmAlvo) {
@@ -143,6 +141,7 @@ public:
         s.yawOdom   = (int16_t)lroundf(yawOdom * 10.0f);
         s.diverg    = (int16_t)lroundf(diverg * 10.0f);
         s.gyroBias  = (int16_t)lroundf(gyroBias * 100.0f);
+        s.yawReal   = (int16_t)lroundf(yawReal * 10.0f);
         s.rpm1      = (int16_t)lroundf(rpm1 * 10.0f);
         s.rpm2      = (int16_t)lroundf(rpm2 * 10.0f);
         s.ticks1    = ticks1;
@@ -205,6 +204,7 @@ public:
             Serial.print(s.yawOdom / 10.0f, 1); Serial.print(',');
             Serial.print(s.diverg / 10.0f, 1); Serial.print(',');
             Serial.print(s.gyroBias / 100.0f, 2); Serial.print(',');
+            Serial.print(s.yawReal / 10.0f, 1); Serial.print(',');
             Serial.print(s.rpm1 / 10.0f, 1);  Serial.print(',');
             Serial.print(s.rpm2 / 10.0f, 1);  Serial.print(',');
             Serial.print(s.ticks1);    Serial.print(',');
@@ -236,21 +236,14 @@ public:
         // ticks2, ticksAlvo, pwm1, pwm2, rpmAlvo. Ja' houve aqui um %.2f a
         // mais (17 conversoes x 16 args): comportamento indefinido no snprintf
         // e a linha remota saia com um campo espuria.
-        // Externo: g_inerciaTotal vive no firmware_robo2wd_v4.ino:159;
-        // o build nativo (tests/native) define um stub.
-        extern float g_inerciaTotal;
-        // Observacao: este trecho so e compilado no build do firmware; a
-        // compilacao nativa (test_recorder) nao tem o bloco ativo (ver nota
-        // no topo do header). O dump serial usa o mesmo formato abaixo.
-        // Tambem grava o rumo real (yawAbs + inerciaTotal) da amostra atual:
-        // so' ele reproduz o que o dashboard desenha no mapa.
+        // yawReal foi capturado junto da amostra. Nao consultar a inercia global
+        // aqui: o dump pode acontecer muito depois do movimento.
         // Formato: 18 campos (REC,ts,estado,lado,yaw,yawAbs,yawOdom,diverg,gyroBias,yawReal,rpm1,rpm2,ticks1,ticks2,ticksAlvo,pwm1,pwm2,rpmAlvo).
-        float yawReal = s.yawAbs / 10.0f + g_inerciaTotal;
         int k = snprintf(out, outLen,
             "REC,%lu,%s,%u,%.2f,%.2f,%.2f,%.2f,%.3f,%.2f,%.1f,%.1f,%ld,%ld,%ld,%u,%u,%.1f",
             (unsigned long)s.ts, recEstadoTxt(s.estado), (unsigned)s.lado,
             s.yaw / 100.0f, s.yawAbs / 10.0f, s.yawOdom / 10.0f, s.diverg / 10.0f,
-            s.gyroBias / 100.0f, yawReal, s.rpm1 / 10.0f, s.rpm2 / 10.0f,
+            s.gyroBias / 100.0f, s.yawReal / 10.0f, s.rpm1 / 10.0f, s.rpm2 / 10.0f,
             (long)s.ticks1, (long)s.ticks2, (long)s.ticksAlvo,
             (unsigned)s.pwm1, (unsigned)s.pwm2, s.rpmAlvo / 10.0f);
         if (k < 0) return 0;

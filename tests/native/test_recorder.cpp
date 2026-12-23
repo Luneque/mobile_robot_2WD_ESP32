@@ -7,18 +7,12 @@
 #include <stdio.h>
 #include <string.h>
 
-// Stubs do .ino (firmware_robo2wd_v4.ino) consumidos pelo header.
-float g_inerciaTotal = 0.0f;
-
 #include "telemetry_recorder.h"
 
 static int falhas = 0;
 #define CHECK(cond, msg) do { if (!(cond)) { printf("FALHA: %s\n", msg); falhas++; } } while (0)
 
 int main() {
-    // 0) A inercia atual entra na coluna yawReal: com 0, yawReal == yawAbs.
-    g_inerciaTotal = 0.0f;
-
     // 1) O cabecalho CSV tem de ter exatamente 17 campos (16 + yaw_real_deg).
     int campos = 1;
     for (const char* p = REC_CSV_HEADER; *p; p++) {
@@ -37,6 +31,7 @@ int main() {
                3276.0f, -3276.0f,         // yawAbs, yawOdom
                3276.0f,                    // diverg
                327.67f,                    // gyroBias
+               3276.7f,                    // yawReal capturado na amostra
                -3276.8f, 3276.8f,          // rpm
                -2147483647, 2147483647, 2147483647,  // ticks
                1150, 1850,                 // pwm
@@ -63,16 +58,21 @@ int main() {
     size_t t = rec.dumpSample(0, pequeno, sizeof(pequeno));
     CHECK(t >= sizeof(pequeno), "retorno deve sinalizar truncamento quando nao coube");
 
-    // 4b) A coluna de rumo real (yawReal) vem depois de gyroBias e antes de rpm1:
-    //     com g_inerciaTotal = 5.0 o valor tem de ser yawAbs + 5,00.
-    g_inerciaTotal = 5.0f;
-    rec.sample(1000, REC_EST_RETA, 1, 10.0f, 40.0f, 35.0f, 5.0f, 0.0f,
+    // 4b) yawReal permanece associado a cada amostra, mesmo quando uma amostra
+    // posterior já tem outra inércia acumulada.
+    rec.sample(1000, REC_EST_RETA, 1, 10.0f, 40.0f, 35.0f, 5.0f, 0.0f, 40.0f,
                10.0f, 10.0f, 100, 100, 1000, 1200, 1200, 20.0f);
+    rec.sample(1500, REC_EST_PIVO, 1, 90.0f, 85.0f, 80.0f, 5.0f, 0.0f, 90.0f,
+               10.0f, 10.0f, 200, 200, 1000, 1200, 1200, 20.0f);
     char linha2[DUMP_LINE_MAX];
     size_t n2 = rec.dumpSample(1, linha2, sizeof(linha2));   // amostra ja gravada
     CHECK(n2 > 0 && n2 < sizeof(linha2), "linha de yawReal nao deve truncar");
-    CHECK(strstr(linha2, ",40.00,35.00,5.00,0.000,45.00,10.0,10.0,") != NULL,
+    CHECK(strstr(linha2, ",40.00,35.00,5.00,0.000,40.00,10.0,10.0,") != NULL,
           "ordem: yawAbs,yawOdom,diverg,gyroBias,yawReal,rpm1,rpm2");
+    char linha3[DUMP_LINE_MAX];
+    size_t n3 = rec.dumpSample(2, linha3, sizeof(linha3));
+    CHECK(n3 > 0 && strstr(linha3, ",85.00,80.00,5.00,0.000,90.00,10.0,10.0,") != NULL,
+          "yawReal posterior deve preservar sua propria inercia capturada");
 
     // 5) A ultima coluna continua sendo o rpmAlvo (20.0), formatado com 1
     //    casa decimal.

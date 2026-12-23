@@ -15,8 +15,11 @@ por teste automatizado. O nome da pasta/sketch e os identificadores de versão
 também mudam para V5. A V4 arquivada não deve receber novas alterações.
 
 A V5 foi compilada e passou nos testes Python e nativos após a integração com
-`origin/main`; ainda não foi gravada no robô. O firmware físico permanece na V4
-que concluiu o teste de quadrado descrito abaixo.
+`origin/main`. Em 22/12/2026, a V5 com feedforward individual por motor foi
+gravada/verificada pela COM4 e concluiu um quadrado iniciado no dashboard, sem
+USB conectado durante o movimento. Os resultados e limites desta validação
+estão em `DIARIO_ENGENHARIA.md` e
+`PLANO_MELHORIAS_TESTES_MOVIMENTO_V5.md`.
 
 ## Último teste de referência
 

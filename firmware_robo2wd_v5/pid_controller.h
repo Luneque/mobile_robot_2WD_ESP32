@@ -22,6 +22,17 @@ static const float CURVA_RPM[] = {0.0f,  1.9f,  35.0f, 65.0f,  86.7f, 102.9f, 11
 static const float CURVA_PWM[] = {1600.0f, 1600.0f, 1650.0f, 1700.0f, 1750.0f, 1800.0f, 1850.0f};
 static const int   CURVA_PONTOS = 7;
 
+// Feedforward por motor a partir dos pontos individuais medidos pelo
+// diag_motor_curve. A curva media continua acima para compatibilidade com os
+// calculos/testes existentes; cada PID usa a curva do seu proprio encoder/motor.
+static const float CURVA_PWM_MOTOR_US[] =
+    {1500.0f, 1550.0f, 1600.0f, 1650.0f, 1700.0f, 1750.0f, 1800.0f, 1850.0f};
+static const float CURVA_RPM_M1[] =
+    {0.0f, 0.0f, 3.9f, 30.2f, 60.0f, 81.2f, 98.7f, 111.9f};
+static const float CURVA_RPM_M2[] =
+    {0.0f, 0.0f, 0.0f, 39.8f, 70.1f, 92.1f, 107.1f, 119.2f};
+static const int CURVA_PONTOS_MOTOR = 8;
+
 // Interpola linearmente a curva: dado um RPM (sem carga), retorna o PWM (us).
 static float curvaPWM_paraRPM(float rpm) {
     if (rpm <= CURVA_RPM[0]) return CURVA_PWM[0];
@@ -35,11 +46,29 @@ static float curvaPWM_paraRPM(float rpm) {
     return CURVA_PWM[CURVA_PONTOS - 1];
 }
 
+// Inverte a curva RPM->PWM de um motor por interpolacao linear. Os pontos
+// planos na zona morta sao ignorados naturalmente, evitando divisao por zero.
+static float curvaPWM_paraRPMMotor(float rpm, const float* curvaRpm) {
+    if (rpm <= curvaRpm[0]) return CURVA_PWM_MOTOR_US[0];
+    for (int i = 0; i < CURVA_PONTOS_MOTOR - 1; ++i) {
+        float rpm0 = curvaRpm[i];
+        float rpm1 = curvaRpm[i + 1];
+        if (rpm1 > rpm0 && rpm <= rpm1) {
+            float f = (rpm - rpm0) / (rpm1 - rpm0);
+            return CURVA_PWM_MOTOR_US[i] +
+                   f * (CURVA_PWM_MOTOR_US[i + 1] - CURVA_PWM_MOTOR_US[i]);
+        }
+    }
+    return CURVA_PWM_MOTOR_US[CURVA_PONTOS_MOTOR - 1];
+}
+
 class PIDController {
 public:
-    PIDController(float kp, float ki, float kd, float outMin, float outMax, float neutral)
+    PIDController(float kp, float ki, float kd, float outMin, float outMax,
+                  float neutral, const float* curvaRpmMotor)
         : _kp(kp), _ki(ki), _kd(kd), _outMin(outMin), _outMax(outMax), _neutral(neutral),
-          _integral(0.0f), _prevError(0.0f), _lastOutput(neutral) {}
+          _curvaRpmMotor(curvaRpmMotor), _integral(0.0f), _prevError(0.0f),
+          _lastOutput(neutral) {}
 
     void reset() {
         _integral = 0.0f;
@@ -74,9 +103,11 @@ public:
         // corrigida pelo fator de carga do robo no solo. O PID passa a corrigir so o erro.
         float ff = 0.0f;
         if (target > 1.0f) {
-            ff = curvaPWM_paraRPM(target / CURVA_FATOR_CARGA) - _neutral;
+            ff = curvaPWM_paraRPMMotor(target / CURVA_FATOR_CARGA,
+                                       _curvaRpmMotor) - _neutral;
         } else if (target < -1.0f) {
-            ff = -(curvaPWM_paraRPM(-target / CURVA_FATOR_CARGA) - _neutral);
+            ff = -(curvaPWM_paraRPMMotor(-target / CURVA_FATOR_CARGA,
+                                        _curvaRpmMotor) - _neutral);
         }
 
         float output = _neutral + ff + (_kp * error) + (_ki * _integral) + (_kd * derivative);
@@ -97,6 +128,7 @@ private:
     float _outMin;
     float _outMax;
     float _neutral;
+    const float* _curvaRpmMotor;
     float _integral;
     float _prevError;
     float _lastOutput;

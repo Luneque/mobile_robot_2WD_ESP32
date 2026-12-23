@@ -50,6 +50,10 @@ int main() {
     // Pivo de 90 graus: arco = pi * 120 * 0.25 = 94,248 mm -> 1963 ticks.
     verificar("pivo 90 graus -> 1963 ticks", ticksParaArcoPivo(90.0f) == 1963,
               "bitola ou truncamento divergente");
+    int32_t diferencaTicks360 = ticksParaArcoPivo(360.0f) - 4 * ticksParaArcoPivo(90.0f);
+    verificar("pivo 360 graus -> cerca de 4x o alvo de 90",
+              diferencaTicks360 >= -4 && diferencaTicks360 <= 4,
+              "alvo do giro completo diverge da escala de 90 graus");
 
     // Consistencia: os dois lados do quadrado tem que "fechar" em ticks.
     verificar("4 x lado = 4 x 500 mm em ticks",

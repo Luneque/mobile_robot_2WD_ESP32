@@ -198,6 +198,16 @@ class TestDashboardJS(unittest.TestCase):
         for trecho in ("atualizarDiag", "inercia", "yawReal"):
             self.assertIn(trecho, js, "painel de diagnostico sem " + trecho)
 
+    def test_dashboard_distingue_divergencia_no_corte_e_final(self):
+        js = self._js_do_dashboard()
+        self.assertIn("dif. no corte", js)
+        self.assertIn("dif. real−odom", js)
+
+    def test_dashboard_mostra_concluido_sem_lado_extra(self):
+        js = self._js_do_dashboard()
+        self.assertIn("d.st === 'CONCLUIDO'", js)
+        self.assertIn("? 'Concluído' : 'Lado '+d.sd+' de '+d.of", js)
+
     def test_mapa_usa_o_rumo_real(self):
         # O rastro do mapa tem de usar yawReal (corte + inercia). Com yawAbs o
         # traco sai torto, ~5 graus por pivo a menos.
@@ -225,6 +235,31 @@ class TestDashboardJS(unittest.TestCase):
     def test_dashboard_tem_botao_de_stop(self):
         html = (FIRMWARE / "wifi_telemetry.h").read_text(encoding="utf-8")
         self.assertIn('sendCmd(\'stop\')', html, "dashboard sem botao de STOP")
+
+    def test_dashboard_tem_diagnostico_de_pivo_360(self):
+        html = (FIRMWARE / "wifi_telemetry.h").read_text(encoding="utf-8")
+        self.assertIn('id="btnPivo360"', html)
+        self.assertIn("sendCmd('q')", html)
+        self.assertIn('cmd == "pivo360"', html)
+        self.assertIn('id="btnPivo360Horario"', html)
+        self.assertIn("sendCmd('w')", html)
+        self.assertIn('cmd == "pivo360r"', html)
+
+    def test_dashboard_tem_reta_diagnostica_em_re(self):
+        html = (FIRMWARE / "wifi_telemetry.h").read_text(encoding="utf-8")
+        ino = (FIRMWARE / "firmware_robo2wd_v5.ino").read_text(encoding="utf-8")
+        self.assertIn('id="btnRetaRe"', html)
+        self.assertIn("sendCmd('b')", html)
+        self.assertIn('cmd == "retare"', html)
+        self.assertIn('case \'b\': cmdTxt = "retare"', ino)
+        self.assertIn('targetRpmM1 = g_sentidoReta * rpmTrapezio', ino)
+        self.assertIn('targetRpmM2 = g_sentidoReta * rpmTrapezio', ino)
+
+    def test_dashboard_exporta_yaw_odom_final_com_inercia(self):
+        html = (FIRMWARE / "wifi_telemetry.h").read_text(encoding="utf-8")
+        self.assertIn("yawOdomFinal = d.yawOdom + inerciaOdom", html)
+        self.assertIn("yawOdomFinal,diverg", html)
+        self.assertIn("rumo odom final", html)
 
     def test_dashboard_tem_zoom_horizontal_nos_3_graficos(self):
         js = self._js_do_dashboard()

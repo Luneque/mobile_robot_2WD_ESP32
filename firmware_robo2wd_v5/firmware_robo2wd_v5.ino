@@ -26,8 +26,10 @@ MotorControlMCPWM motors;
 EncoderReaderPCNT encoders;
 IMU_BMI160 imu;
 
-PIDController pid1(PID_KP_M1, PID_KI_M1, PID_KD_M1, ESC_MIN_US, ESC_MAX_US, ESC_NEUTRO_US);
-PIDController pid2(PID_KP_M2, PID_KI_M2, PID_KD_M2, ESC_MIN_US, ESC_MAX_US, ESC_NEUTRO_US);
+PIDController pid1(PID_KP_M1, PID_KI_M1, PID_KD_M1, ESC_MIN_US, ESC_MAX_US,
+                   ESC_NEUTRO_US, CURVA_RPM_M1);
+PIDController pid2(PID_KP_M2, PID_KI_M2, PID_KD_M2, ESC_MIN_US, ESC_MAX_US,
+                   ESC_NEUTRO_US, CURVA_RPM_M2);
 
 WifiTelemetry wirelessTelem;
 bool g_wifiOk = false;
@@ -166,6 +168,10 @@ bool g_modoRetaUnica = false;
 // Modo de diagnostico: gira ANGULO_CURVA_GRAUS no lugar e conclui. Serve para
 // medir no chao o angulo real do pivo (separar "IMU errada" de "bitola errada").
 bool g_modoPivoUnico = false;
+float g_anguloPivoUnico = ANGULO_CURVA_GRAUS;
+int g_sentidoPivoUnico = 1;
+int g_sentidoRetaUnica = 1;
+int g_sentidoReta = 1;
 
 // =========================================================================
 // PERFIL TRAPEZOIDAL DE VELOCIDADE
@@ -195,12 +201,12 @@ float calcularRPMTrapezoidalReta(int32_t currentTicks, int32_t targetTicks) {
     return rpmAlvo;
 }
 
-float calcularRPMTrapezoidalCurva(int32_t currentTicks, int32_t targetTicks) {
+float calcularRPMTrapezoidalCurva(int32_t currentTicks, int32_t targetTicks, float anguloTotalGraus) {
     if (targetTicks <= 0) return VELOCIDADE_MIN_PIVO_RPM;
 
     float arcoPercorridoMm = currentTicks * MM_POR_PULSO;
     float grausPercorridos = (arcoPercorridoMm / (PI * DIST_RODAS_MM)) * 360.0f;
-    float grausRestantes = ANGULO_CURVA_GRAUS - grausPercorridos;
+    float grausRestantes = anguloTotalGraus - grausPercorridos;
 
     float rpmAlvo = VELOCIDADE_GIRO_RPM;
 
@@ -221,11 +227,12 @@ float calcularRPMTrapezoidalCurva(int32_t currentTicks, int32_t targetTicks) {
 // MÁQUINA DE ESTADOS PRINCIPAL
 // =========================================================================
 
-void iniciarMovimentoReta(float distanciaMm) {
+void iniciarMovimentoReta(float distanciaMm, int sentido = 1) {
     // O alvo de ticks inclui a antecipacao: o robo desliza ~20 mm depois do
     // corte, entao paramos antes para a posicao final bater na distancia nominal.
     g_targetTicks = ticksParaMm(distanciaMm - RETA_ANTECIPACAO_MM);
     g_emLinhaReta = true;
+    g_sentidoReta = (sentido < 0) ? -1 : 1;
     encoders.reset();
     pid1.reset();
     pid2.reset();
@@ -284,6 +291,10 @@ void reancorarTrajetoria() {
     g_ladoAtual = 1;
     g_modoRetaUnica = false;
     g_modoPivoUnico = false;
+    g_anguloPivoUnico = ANGULO_CURVA_GRAUS;
+    g_sentidoPivoUnico = 1;
+    g_sentidoRetaUnica = 1;
+    g_sentidoReta = 1;
     g_emLinhaReta = true;
     subEstado = SUB_INICIAR_SEGMENTO;
     estadoAtual = ESTADO_EXECUTANDO_TRAJETORIA;
@@ -378,8 +389,11 @@ void processarControleMovimento(uint32_t now) {
         //   fazendo o giro AUMENTAR ~2° em vez de parar.
         uint32_t pwmFren1, pwmFren2;
         if (g_emLinhaReta) {
-            pwmFren1 = FRENAGEM_PWM_US;
-            pwmFren2 = FRENAGEM_PWM_US;
+            uint32_t pwmOpostoReta = (g_sentidoReta > 0)
+                ? FRENAGEM_PWM_US
+                : (2 * ESC_NEUTRO_US - FRENAGEM_PWM_US);
+            pwmFren1 = pwmOpostoReta;
+            pwmFren2 = pwmOpostoReta;
         } else if (g_sentidoGiro > 0) {
             pwmFren1 = FRENAGEM_PWM_US;                              // M1 vinha em frente -> ré
             pwmFren2 = 2 * ESC_NEUTRO_US - FRENAGEM_PWM_US;           // M2 vinha em ré -> frente
@@ -433,8 +447,8 @@ void processarControleMovimento(uint32_t now) {
 
     if (g_emLinhaReta) {
         float rpmTrapezio = calcularRPMTrapezoidalReta(avgTicks, g_targetTicks);
-        targetRpmM1 = rpmTrapezio;
-        targetRpmM2 = rpmTrapezio;
+        targetRpmM1 = g_sentidoReta * rpmTrapezio;
+        targetRpmM2 = g_sentidoReta * rpmTrapezio;
 
         float out1 = pid1.compute(targetRpmM1, rpm1, dt);
         float out2 = pid2.compute(targetRpmM2, rpm2, dt);
@@ -467,7 +481,8 @@ void processarControleMovimento(uint32_t now) {
             progressoTicks = (int32_t)((yawAbs / g_anguloTotalGraus) * (float)g_targetTicks);
         }
 
-        float rpmTrapezio = calcularRPMTrapezoidalCurva(progressoTicks, g_targetTicks);
+        float rpmTrapezio = calcularRPMTrapezoidalCurva(progressoTicks, g_targetTicks,
+                                                        g_anguloTotalGraus);
         targetRpmM1 = (g_sentidoGiro > 0) ?  rpmTrapezio : -rpmTrapezio;
         targetRpmM2 = (g_sentidoGiro > 0) ? -rpmTrapezio :  rpmTrapezio;
 
@@ -702,6 +717,7 @@ void gravarAmostraRecorder(uint32_t now) {
 
     recorder.sample(now, codigoEstadoRecorder(), (uint8_t)g_ladoAtual,
                    yaw, g_yawAbs, g_yawOdom, g_yawAbs - g_yawOdom, g_gyroBiasDps,
+                   g_yawAbs + g_inerciaTotal,
                    rpm1, rpm2, t1, t2, g_targetTicks,
                    g_lastPwm1, g_lastPwm2, rpmAlvo);
 }
@@ -996,7 +1012,10 @@ void loop() {
             case 'r': cmdTxt = "reset"; break;
             case 'd': cmdTxt = "dump";  break;
             case 't': cmdTxt = "reta";  break;   // 't' de "teste de uma reta"
+            case 'b': cmdTxt = "retare"; break;  // reta diagnostica em ré
             case 'g': cmdTxt = "pivo";  break;   // 'g' de "giro" (pivo unico)
+            case 'q': cmdTxt = "pivo360"; break; // volta unica de 360 graus para diagnostico
+            case 'w': cmdTxt = "pivo360r"; break; // volta unica de 360 graus horaria
             case 'v': cmdTxt = "vbat"; strncpy(_paramComando, wirelessTelem.getLastParam(), sizeof(_paramComando) - 1); break;
             default: break;
         }
@@ -1017,21 +1036,30 @@ void loop() {
                 Serial.println("\n>>> COMANDO RECEBIDO! INICIANDO TRAJETÓRIA DO QUADRADO <<<");
                 reancorarTrajetoria();
             }
-        } else if (cmdTxt == "reta") {
+        } else if (cmdTxt == "reta" || cmdTxt == "retare") {
             // Diagnostico: uma unica reta, para no fim. Serve para medir no chao
             // o comprimento real do lado e assim separar "IMU errada" de "PPR errado".
             if (estadoAtual == ESTADO_AGUARDO_INICIO || estadoAtual == ESTADO_CONCLUIDO) {
-                Serial.println("\n>>> MODO RETA UNICA: 500 mm (diagnostico) <<<");
+                g_sentidoRetaUnica = (cmdTxt == "retare") ? -1 : 1;
+                Serial.printf("\n>>> MODO RETA UNICA: 500 mm, sentido %s (diagnostico) <<<\n",
+                              g_sentidoRetaUnica > 0 ? "frente" : "re");
                 reancorarTrajetoria();
+                g_sentidoRetaUnica = (cmdTxt == "retare") ? -1 : 1;
                 g_modoRetaUnica = true;   // reancorarTrajetoria() zera os modos
             }
-        } else if (cmdTxt == "pivo") {
+        } else if (cmdTxt == "pivo" || cmdTxt == "pivo360" || cmdTxt == "pivo360r") {
             // Diagnostico: um unico pivo no lugar, para no fim. Serve para medir
             // no chao o angulo real e assim separar "IMU errada" de "bitola errada".
             if (estadoAtual == ESTADO_AGUARDO_INICIO || estadoAtual == ESTADO_CONCLUIDO) {
-                Serial.println("\n>>> MODO PIVO UNICO: 90 graus no lugar (diagnostico) <<<");
+                g_anguloPivoUnico = (cmdTxt == "pivo") ? ANGULO_CURVA_GRAUS : 360.0f;
+                g_sentidoPivoUnico = (cmdTxt == "pivo360r") ? -1 : 1;
+                Serial.printf("\n>>> MODO PIVO UNICO: %.0f graus, sentido %s (diagnostico) <<<\n",
+                              g_anguloPivoUnico,
+                              g_sentidoPivoUnico > 0 ? "anti-horario" : "horario");
                 reancorarTrajetoria();
                 g_modoPivoUnico = true;   // reancorarTrajetoria() zera os modos
+                g_anguloPivoUnico = (cmdTxt == "pivo") ? ANGULO_CURVA_GRAUS : 360.0f;
+                g_sentidoPivoUnico = (cmdTxt == "pivo360r") ? -1 : 1;
                 g_emLinhaReta = false;    // comeca ja no giro
             }
         } else if (cmdTxt == "vbat") {
@@ -1137,9 +1165,11 @@ void loop() {
 
             if (subEstado == SUB_INICIAR_SEGMENTO) {
                 if (g_emLinhaReta) {
-                    iniciarMovimentoReta(LADO_QUADRADO_MM);
+                    iniciarMovimentoReta(LADO_QUADRADO_MM,
+                                         g_modoRetaUnica ? g_sentidoRetaUnica : 1);
                 } else {
-                    iniciarMovimentoCurva(ANGULO_CURVA_GRAUS, 1);
+                    iniciarMovimentoCurva(g_modoPivoUnico ? g_anguloPivoUnico : ANGULO_CURVA_GRAUS,
+                                          g_modoPivoUnico ? g_sentidoPivoUnico : 1);
                 }
                 g_lastLoopTime = now;
             }
@@ -1175,6 +1205,7 @@ void loop() {
                         if (g_modoRetaUnica) {
                             // Uma reta basta: conclui em vez de iniciar o giro.
                             g_modoRetaUnica = false;
+                            g_sentidoRetaUnica = 1;
                             estadoAtual = ESTADO_CONCLUIDO;
                             motors.stopAll();
                             g_lastPwm1 = ESC_NEUTRO_US;
