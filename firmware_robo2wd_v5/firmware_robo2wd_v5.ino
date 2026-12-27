@@ -173,6 +173,7 @@ int g_sentidoPivoUnico = 1;
 int g_sentidoRetaUnica = 1;
 int g_sentidoReta = 1;
 
+
 // =========================================================================
 // PERFIL TRAPEZOIDAL DE VELOCIDADE
 // Calcula o RPM alvo em funcao do progresso para evitar patinagem / derrapagem
@@ -226,6 +227,9 @@ float calcularRPMTrapezoidalCurva(int32_t currentTicks, int32_t targetTicks, flo
 // =========================================================================
 // MÁQUINA DE ESTADOS PRINCIPAL
 // =========================================================================
+static void iniciarRegistroSegundo(uint8_t lado, uint8_t tipo);
+static void registrarCorteSegundo(int32_t t1, int32_t t2, float yawReal);
+static void finalizarRegistroSegundo(uint8_t status);
 
 void iniciarMovimentoReta(float distanciaMm, int sentido = 1) {
     // O alvo de ticks inclui a antecipacao: o robo desliza ~20 mm depois do
@@ -245,6 +249,7 @@ void iniciarMovimentoReta(float distanciaMm, int sentido = 1) {
     g_inerciaOdom = 0.0f;
     g_desbalStartTime = 0;
     subEstado = SUB_EM_MOVIMENTO;
+    iniciarRegistroSegundo(g_ladoAtual, 0);
     Serial.printf("\n[V5-RETA] Lado %d de %d | Dist: %.1f mm | Alvo: %d ticks\n",
                   g_ladoAtual, QUADRADO_LADOS, distanciaMm, g_targetTicks);
 }
@@ -266,9 +271,34 @@ void iniciarMovimentoCurva(float anguloGraus, int sentido) {
     g_inerciaOdom = 0.0f;
     g_desbalStartTime = 0;
     subEstado = SUB_EM_MOVIMENTO;
+    iniciarRegistroSegundo(g_ladoAtual, 1);
     Serial.printf("\n[V5-PIVO] Curva %d de %d | Angulo: %.1f deg (%s) | Alvo: %d ticks/roda\n",
                   g_ladoAtual, QUADRADO_LADOS, anguloGraus,
                   (sentido > 0) ? "ANTI-HORARIO" : "HORARIO", g_targetTicks);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Resumo por segmento (Etapa 3 do plano)
+//
+// A fonte única é o gravador (telemetry_recorder.h): ele guarda o resumo em
+// voo e expõe o último finalizado. A telemetria remota publica esse resumo e
+// o dump Serial/WS envia a tabela completa. Manter o estado no gravador evita
+// duplicar globals e economiza DRAM no ESP32.
+// ─────────────────────────────────────────────────────────────────────────────
+static void iniciarRegistroSegundo(uint8_t lado, uint8_t tipo) {
+    recorder.iniciarSegmento(millis(), lado, tipo);
+}
+
+static void registrarCorteSegundo(int32_t t1, int32_t t2, float yawReal) {
+    recorder.registrarCorte(millis(), abs(t1), abs(t2), yawReal);
+}
+
+static void finalizarRegistroSegundo(uint8_t status) {
+    recorder.finalizarSegmento(millis(),
+                              abs(encoders.getTicksM1()),
+                              abs(encoders.getTicksM2()),
+                              g_yawAbs + g_inerciaTotal,
+                              g_vbat, status);
 }
 
 // =========================================================================
@@ -381,6 +411,9 @@ void processarControleMovimento(uint32_t now) {
                           imu.isInitialized());
 
     if (atingiuMeta) {
+    // Registra o corte exato, antes da inércia e da frenagem (Etapa 3).
+    registrarCorteSegundo(encoders.getTicksM1(), encoders.getTicksM2(),
+                         g_yawAbs + g_inerciaTotal);
 #if FRENAGEM_ATIVA
         // O pulso de frenagem deve ser OPPOSTO ao movimento de cada roda:
         // - Reta: as duas giram para frente -> ré nas duas (1400 us).
@@ -429,9 +462,10 @@ void processarControleMovimento(uint32_t now) {
     if (avgTicks > (g_targetTicks / 10) && diffRpm > (rpmRef * (DESBAL_MAX_PORCENT / 100.0f))) {
         if (g_desbalStartTime == 0) g_desbalStartTime = now;
         if (now - g_desbalStartTime > DESBAL_TIMEOUT_MS) {
-            Serial.printf("\n[EMERGENCIA] Desbalanceamento/Stall detectado! M1: %.1f RPM | M2: %.1f RPM | Diff: %.1f\n",
-                          rpm1, rpm2, diffRpm);
-            motors.stopAll();
+        Serial.printf("\n[EMERGENCIA] Desbalanceamento/Stall detectado! M1: %.1f RPM | M2: %.1f RPM | Diff: %.1f\n",
+                      rpm1, rpm2, diffRpm);
+        finalizarRegistroSegundo(1);
+        motors.stopAll();
             g_lastPwm1 = ESC_NEUTRO_US;
             g_lastPwm2 = ESC_NEUTRO_US;
             estadoAtual = ESTADO_EMERGENCIA;
@@ -458,9 +492,10 @@ void processarControleMovimento(uint32_t now) {
         float sync_corr = sync_error * K_SYNC;
 
         // Se a IMU estiver ativa, adiciona compensação de guinada (Yaw) para travar o rumo reto
-        // yawError é sinalizado: positivo = desviou para esquerda, negativo = para direita
+        // yawError > 0 = desviou para esquerda (anti-horario) -> acelerar M1 (esq) e reduzir M2 (dir)
+        // Como out1 -= sync_corr e out2 += sync_corr, a correcao precisa ser negativa (-=).
         if (imu.isInitialized()) {
-            sync_corr += yawError * IMU_KP_YAW_RETA;
+            sync_corr -= yawError * IMU_KP_YAW_RETA;
         }
 
         if (sync_corr > SYNC_CLAMP_US) sync_corr = SYNC_CLAMP_US;
@@ -591,6 +626,37 @@ void enviarTelemetria(uint32_t now) {
     pkt.secMs      = g_secMaxUs / 1000.0f;   // pior bloco desde a última amostra
     pkt.secId      = g_secId;                // 1 Wi-Fi, 2 telemetria (fila), 3 gravador,
                                              // 4 bateria, 5 controle/FSM
+    // Resumo do segmento finalizado (Etapa 3); nulo = sem resumo novo.
+        const RecSegmento* rs = recorder.ultimoResumo();
+        if (rs) {
+            pkt.resumoTs        = rs->tsEst;
+            pkt.resumoTsInicio  = rs->tsInicio;
+            pkt.resumoTsCorte   = rs->tsCorte;
+            pkt.resumoTsEst     = rs->tsEst;
+            pkt.resumoLado      = rs->lado;
+            pkt.resumoTipo      = rs->tipo;
+            pkt.resumoStatus    = rs->status;
+            pkt.resumoCorte1    = rs->ticksCorte1;
+            pkt.resumoCorte2    = rs->ticksCorte2;
+            pkt.resumoEst1      = rs->ticksEst1;
+            pkt.resumoEst2      = rs->ticksEst2;
+            pkt.resumoYawCorte  = rs->yawCorte_x10 / 10.0f;
+            pkt.resumoYawEst    = rs->yawEst_x10 / 10.0f;
+            pkt.resumoInercia   = rs->inercia_x10 / 10.0f;
+            pkt.resumoVbat      = rs->vbat_x100 / 100.0f;
+        } else {
+            pkt.resumoTs = 0;
+            pkt.resumoTsInicio = 0;
+            pkt.resumoTsCorte = 0;
+            pkt.resumoTsEst = 0;
+            pkt.resumoLado = 0;
+            pkt.resumoTipo = 0;
+            pkt.resumoStatus = 0;
+            pkt.resumoCorte1 = pkt.resumoCorte2 = 0;
+            pkt.resumoEst1 = pkt.resumoEst2 = 0;
+            pkt.resumoYawCorte = pkt.resumoYawEst = pkt.resumoInercia = 0.0f;
+            pkt.resumoVbat = -1.0f;
+        }
 
     // Enfileira para a tarefa de rede: o laço nao escreve no socket.
     wirelessTelem.agendarTelemetria(pkt);
@@ -627,6 +693,7 @@ void monitorarBateria(uint32_t now) {
     // Corte de seguranca: abaixo do limiar, para os motores e encerra a
     // trajetoria. A LiPo 2S abaixo de 3,30 V/celula e' danificada.
     if (g_vbatNivel == 2 && estadoAtual == ESTADO_EXECUTANDO_TRAJETORIA) {
+        finalizarRegistroSegundo(1);
         motors.stopAll();
         g_lastPwm1 = ESC_NEUTRO_US;
         g_lastPwm2 = ESC_NEUTRO_US;
@@ -969,6 +1036,15 @@ void loop() {
         }
     } else if (_dumpParaWs && _dumpIdx >= _dumpTotal) {
         _dumpParaWs = false;
+        if (recorder.resumoCount() > 0) {
+            wirelessTelem.sendRaw("[SEG] Resumos de segmento (Etapa 3)");
+            wirelessTelem.sendRaw(REC_SEG_CSV_HEADER);
+            for (uint16_t i = 0; i < recorder.resumoCount(); i++) {
+                char linha[224];
+                size_t k = recorder.dumpResumoLinha(i, linha, sizeof(linha));
+                if (k) wirelessTelem.sendRaw(linha);
+            }
+        }
         wirelessTelem.sendRaw("[REC] Dump concluido.");
     }
 
@@ -989,6 +1065,15 @@ void loop() {
             }
         } else if (_dumpParaEspNow && _dumpIdx >= _dumpTotal) {
             _dumpParaEspNow = false;
+            if (recorder.resumoCount() > 0) {
+                espnow.sendTelemetry("[SEG] Resumos de segmento (Etapa 3)");
+                espnow.sendTelemetry(REC_SEG_CSV_HEADER);
+                for (uint16_t i = 0; i < recorder.resumoCount(); i++) {
+                    char linha[224];
+                    size_t k = recorder.dumpResumoLinha(i, linha, sizeof(linha));
+                    if (k) espnow.sendTelemetry(linha);
+                }
+            }
             espnow.sendTelemetry("[REC] Dump concluido.");
         }
 
@@ -1098,6 +1183,7 @@ void loop() {
             }
         } else if (cmdTxt == "stop" || cmdTxt == "pause") {
             if (estadoAtual == ESTADO_EXECUTANDO_TRAJETORIA) {
+                finalizarRegistroSegundo(1);
                 motors.stopAll();
                 g_lastPwm1 = ESC_NEUTRO_US;
                 g_lastPwm2 = ESC_NEUTRO_US;
@@ -1201,6 +1287,7 @@ void loop() {
                 }
                 // Aguarda a inércia mecânica estabilizar
                 if (now - g_pausaStartTime >= PAUSA_ENTRE_MOVIMENTOS_MS) {
+                    finalizarRegistroSegundo(0);
                     if (g_emLinhaReta) {
                         if (g_modoRetaUnica) {
                             // Uma reta basta: conclui em vez de iniciar o giro.

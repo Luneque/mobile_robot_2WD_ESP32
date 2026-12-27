@@ -21,6 +21,16 @@ USB conectado durante o movimento. Os resultados e limites desta validação
 estão em `DIARIO_ENGENHARIA.md` e
 `PLANO_MELHORIAS_TESTES_MOVIMENTO_V5.md`.
 
+Em 27/12/2026, uma investigação dos desvios nas retas e ângulos identificou e
+corrigiu: (1) **feedback positivo** na correção de rumo em linha reta
+(`sync_corr += yawError * IMU_KP_YAW_RETA` → `-=`); (2) retentativas e checagem
+de `PMU_STATUS` no boot da BMI160 (`imu_bmi160.h`); (3) calibração de
+`DIST_RODAS_MM = 111.9f` e `PIVO_ANTECIPACAO_GRAUS = 5.7f` em `config.h`; e
+(4) retorno temporário à curva média da V4 (`curvaPWM_paraRPM`) em
+`pid_controller.h`. No último quadrado via WebSocket (com bateria baixa,
+7,10–7,20 V sob carga), a divergência caiu de `79,23°` para `18,40°` e os pivôs
+ficaram em `89,00°–90,75°`. Novos testes aguardam recarga completa da bateria.
+
 ## Último teste de referência
 
 No quadrado executado pelo dashboard em 18/12/2026:
@@ -44,8 +54,32 @@ não substituem medição física com régua no percurso.
 4. Não considerar `secrets.h` versionado: após um clone, criar esse arquivo a
    partir de `firmware_robo2wd_v5/secrets.h.example` e inserir as credenciais
    locais fora do Git.
+5. **REGRA OBRIGATÓRIA — Core ESP32 fixado em `3.1.2`:** não atualizar, substituir
+   ou compilar este projeto com outra versão do core `esp32:esp32` (ex.: `3.3.x`
+   causa estouro de `.dram0.bss` e falhas de link). Antes de compilar ou gravar,
+   garanta que `esp32:esp32@3.1.2` está instalado. Um eventual porte para versões
+   mais novas do core exige um trabalho dedicado de recondicionamento e validação.
 
 ## Compilação
 
 O sketch ativo é `firmware_robo2wd_v5/firmware_robo2wd_v5.ino`. A CI compila a
 V5 e o gateway; os testes nativos e Python também apontam para o firmware V5.
+
+## Logging por segmento e dashboard (25/12/2026)
+
+A V5 passou a registrar, no fim de cada segmento, um resumo com ticks no corte
+e após a estabilização, timestamps de início/corte/fim, yaw de corte/final,
+inércia e bateria. O dump Serial/WS imprime essas linhas (`SEG`) depois das
+amostras (`REC`), o logger remoto grava `<sessao>_segmentos.csv` e o `--replay`
+gera `<saida>_segmentos.csv`; o CSV de amostras continua com 17 colunas, então
+dumps antigos seguem válidos. O dashboard mostra "Concluído" sem o lado interno
+5 (e "Interrompido" em parada/bateria/estol). Nenhum parâmetro de movimento foi
+alterado.
+
+O firmware compila (1.162.564 B de flash / 124.576 B de RAM) e os testes
+nativos e Python passam, mas **o resumo ainda não foi validado no solo**:
+é preciso gravar o firmware, colocar o robô no solo e rodar uma reta/pivô
+isolado para conferir os CSVs. As Etapas 1, 2 e 5 do plano seguem pendentes de
+medição física; o planejamento e o protocolo estão em
+`PLANO_MELHORIAS_TESTES_MOVIMENTO_V5.md`.
+

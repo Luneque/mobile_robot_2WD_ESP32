@@ -34,22 +34,28 @@ public:
         // trajetoria. Com 5 ms a falha e' rapida e a integracao segue.
         Wire.setTimeOut(5);
 
-        // 1. Verificar Chip ID (deve ser 0xD1)
-        uint8_t chip_id = readReg(_addr, BMI160_CHIP_ID_REG);
-        if (chip_id != 0xD1) {
-            // Tenta endereço alternativo 0x69 caso 0x68 falhe
+        // 1. Verificar Chip ID (deve ser 0xD1) com retentativas no boot
+        uint8_t chip_id = 0xFF;
+        for (uint8_t tentativa = 0; tentativa < 3; tentativa++) {
+            _addr = addr;
+            chip_id = readReg(_addr, BMI160_CHIP_ID_REG);
+            if (chip_id == 0xD1) break;
+
+            // Tenta endereço alternativo 0x69 caso o principal falhe
             if (chip_id == 0xFF || chip_id == 0x00) {
                 _addr = 0x69;
                 chip_id = readReg(_addr, BMI160_CHIP_ID_REG);
+                if (chip_id == 0xD1) break;
             }
-            if (chip_id != 0xD1) {
-                return false;
-            }
+            delay(50);
+        }
+        if (chip_id != 0xD1) {
+            return false;
         }
 
         // 2. Soft-reset no sensor
         writeReg(_addr, BMI160_CMD_REG, 0xB6);
-        delay(80);
+        delay(100);
 
         // 3. Ligar Acelerômetro (CMD: 0x11) e Giroscópio (CMD: 0x15) em modo Normal
         writeReg(_addr, BMI160_CMD_REG, 0x11);
@@ -59,13 +65,26 @@ public:
 
         // 4. Configurar range do Giroscópio para +-250 deg/s (131.2 LSB/dps)
         writeReg(_addr, 0x43, 0x03);
+        delay(10);
         // 5. Configurar range do Acelerômetro para +-2G (16384 LSB/g)
         writeReg(_addr, 0x41, 0x03);
+        delay(10);
 
         // 6. Configurar Output Data Rate para 100 Hz em ambos
         writeReg(_addr, 0x42, 0x28); // Gyr ODR 100Hz
         writeReg(_addr, 0x40, 0x28); // Acc ODR 100Hz
         delay(20);
+
+        // Confirma que o giroscópio entrou em modo normal (bits 3:2 == 01)
+        uint8_t pmuStatus = readReg(_addr, 0x03);
+        if ((pmuStatus & 0x0C) != 0x04) {
+            writeReg(_addr, BMI160_CMD_REG, 0x15);
+            delay(80);
+            pmuStatus = readReg(_addr, 0x03);
+            if ((pmuStatus & 0x0C) != 0x04) {
+                return false;
+            }
+        }
 
         _initialized = true;
         resetYaw();

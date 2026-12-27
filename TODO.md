@@ -9,6 +9,8 @@ Legenda de prioridade: **[P1]** bloqueia ou degrada a operação · **[P2]** qua
 ## 1. Estado Atual (resumo)
 
 - **Firmware ativo:** `firmware_robo2wd_v5/` (baseline funcional V4; V5 em desenvolvimento). A V4 está preservada em `legacy/firmware_robo2wd_v4/`.
+- **Core ESP32 obrigatório:** `esp32:esp32@3.1.2` (regra registrada em `docs/INICIO_V5.md` e `docs/MANUAL_TECNICO.md`; `3.3.12` estoura `.dram0.bss`).
+- **Atualização de 27/12/2026:** corrigido feedback positivo na correção de rumo da reta (`sync_corr -= yawError * IMU_KP_YAW_RETA`), adicionadas retentativas/`PMU_STATUS` em `imu_bmi160.h`, calibrados `DIST_RODAS_MM = 111.9f` e `PIVO_ANTECIPACAO_GRAUS = 5.7f`, e revertido temporariamente `pid_controller.h` para a curva média da V4. No quadrado via WebSocket (bateria baixa 7,10–7,20 V), a divergência caiu de `79,23°` para `18,40°` (`yawAbs 357,66°`, pivôs `89,00°–90,75°`). **Próximo passo:** recarregar a bateria 100%, repetir o quadrado e atualizar os testes nativos que usam `DIST_RODAS_MM` / `PIVO_ANTECIPACAO_GRAUS`.
 - **Últimos testes em solo válidos** (27/11/2026, bateria ~7,7–8,0 V):
 
   | Métrica | Valor | Alvo |
@@ -275,3 +277,28 @@ Verificado e preparado para programar o firmware na máquina:
 - **Verificação:** `tests/native/rodar.py` (16 + 17 testes) e
   `pytest tests/python` (19) verdes após a mudança.
 
+---
+
+## 9. Registro V5 — validação de logging e dashboard (25/12/2026)
+
+- **Etapa 3 (resumo por segmento):** o gravador ganhou `RecSegmento` (8 entradas,
+  limpas no reancorar) com ticks no corte/estabilizados, timestamps de
+  início/corte/fim, yaw de corte/final, inércia, bateria e status. O dump
+  Serial/WS imprime `SEG,...`; o firmware publica o resumo no JSON WS e o
+  limpa no início do próximo segmento. Parada remota, bateria crítica e estol
+  gravam status 1.
+- **Ferramentas:** `robo_ws_logger.py` grava `<sessao>_segmentos.csv` em tempo
+  real (uma linha por resumo) e `--replay` gera `<saida>_segmentos.csv` quando
+  o dump tem `SEG`. O CSV de amostras continua com 17 colunas (dump antigo
+  continua válido).
+- **Testes:** nativos do gravador com campos/ordem/corte único/status/tipo;
+  Python com 4 casos novos (replay com/sem resumo, mapeamento do logger,
+  deduplicação). Build: 1.162.564 B de flash (29%) / 124.576 B de RAM (38%).
+- **Etapa 4 (dashboard):** `rotularSegmento()` centraliza a exibição
+  (`CONCLUIDO` → "Concluído", `EMERGENCIA`/`FALHA` → "Interrompido", senão
+  "Lado N de 4"), evitando o "5 de 4". `test_dashboard.py` roda a função com
+  Node; o teste de formato em `test_ferramentas.py` foi atualizado.
+- **Limite:** não houve ensaio no solo. Falta gravar o firmware, colocar o
+  robô no solo e rodar uma reta/pivô isolado para validar os CSVs. Nenhum
+  parâmetro de movimento foi alterado. As Etapas 1, 2 e 5 seguem pendentes de
+  medição física; o protocolo está no plano.

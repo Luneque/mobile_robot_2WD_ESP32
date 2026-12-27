@@ -194,6 +194,15 @@ com o Arduino IDE, core ESP32 3.1.2, biblioteca WebSockets 2.7.2 e ArduinoJson
 bibliotecas para `arduino2wd-user\libraries`.
 
 ### 6.2 Gravação pelo Arduino CLI (fechar o monitor serial antes)
+
+> [!CAUTION]
+> **REGRA OBRIGATÓRIA — Core `esp32:esp32@3.1.2`:** este projeto exige o core
+> **ESP32 Arduino `3.1.2`**. **Não atualize nem substitua** o core para outra
+> versão (ex.: `3.3.x` estoura `.dram0.bss` por ~2 KB e quebra o link). Ferramentas
+> automatizadas/agentes de IA **não devem** executar `core upgrade` nem alterar a
+> versão instalada sem solicitação explícita. Compatibilidade com versões mais novas
+> fica para um recondicionamento futuro dedicado.
+
 ```powershell
 $cli = "C:\Program Files\Arduino IDE\resources\app\lib\backend\resources\arduino-cli.exe"
 $cfg = "$env:LOCALAPPDATA\arduino2wd\arduino-cli.yaml"

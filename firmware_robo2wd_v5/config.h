@@ -60,7 +60,7 @@
 #define DIAMETRO_RODA_MM   66.0f                // Diâmetro real calibrado da roda em mm (6.6 cm)
 #define CIRCUNF_RODA_MM    (PI * DIAMETRO_RODA_MM) // ~207.345 mm por volta da roda
 #define MM_POR_PULSO       (CIRCUNF_RODA_MM / PPR_EFETIVO) // ~0.04799656 mm por pulso (10417 ticks para 500 mm)
-#define DIST_RODAS_MM      120.0f               // Bitola entre rodas em mm (12 cm)
+#define DIST_RODAS_MM      111.9f               // Bitola efetiva calibrada (pivo 360 27/12/2026: 120.0 * 341.8 / 366.6)
 
 // ==========================================
 // 3. PARÂMETROS DO ESC (MCPWM Hardware 50Hz)
@@ -144,7 +144,7 @@
 // Antecipacao menor nao reduziu o residuo; manter 3.7° (corte ~86°) com o
 // pulso de 60ms: melhor resultado observado. Para corrigir os ~2° restantes,
 // atuar na rampa/velocidade do pivô, nao na antecipacao.
-#define PIVO_ANTECIPACAO_GRAUS 3.7f
+#define PIVO_ANTECIPACAO_GRAUS 5.7f  // Ajustado em 27/12/2026 (3.7 -> 5.7) para compensar ~5-7 deg de inercia/overshoot
 
 // Guarda mínima de ticks do pivô: só aceita o yaw da IMU depois que a
 // odometria confirma movimento real (~9,6 mm de arco), evitando cortar por

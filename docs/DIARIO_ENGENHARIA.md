@@ -547,6 +547,59 @@ Medição em bancada/solo com 4 pivôs: a **8,20 V** o giro real médio foi **90
 - **Correção:** callbacks do firmware V5 e do gateway agora selecionam a assinatura a partir de `ESP_IDF_VERSION`, mantendo compatibilidade com IDF 5.3 e 5.5+. A V4 arquivada permanece inalterada.
 - **Validação local:** firmware V5 compilado com core 3.1.2 (1.156.992 bytes de flash, 119.144 bytes de RAM); gateway compilado (894.928 bytes, 44.500 bytes de RAM). Testes Python (21) e nativos concluídos sem falhas. O CI do novo commit deve confirmar o core mais recente.
 
+## 📄 Registro V5 — logging por segmento e dashboard (25/12/2026)
+
+- **Etapa 3 (resumo por segmento):** o gravador ganhou uma segunda tabela,
+  `RecSegmento`, com ticks no corte e após a estabilização, timestamps de
+  início/corte/fim, yaw de corte/final, inércia, bateria e status
+  (0 concluído, 1 interrompido). O dump Serial/WS imprime linhas `SEG,...`
+  depois das amostras `REC,...`; o ring tem 8 entradas (um quadrado) e é
+  limpo no reancorar. O firmware publica o último resumo no JSON WS (`rs`,
+  `rti`, `rtc`, `rte`, `rl`, `rt`, `rc1/2`, `re1/2`, `ryc`, `rye`, `ri`,
+  `rv`, `rst`) e o limpa no início do próximo segmento. Parada remota,
+  bateria crítica e estol gravam status 1.
+- **Ferramentas:** `robo_ws_logger.py` grava `<sessao>_segmentos.csv` em tempo
+  real (uma linha por resumo, sem duplicar os pacotes de 2 Hz); `--replay`
+  escreve `<saida>_segmentos.csv` quando o dump tem linhas `SEG`. O CSV de
+  amostras continua com 17 colunas, então dumps antigos não quebram.
+- **Testes:** o nativo do gravador passou a conferir campos, ordem, corte
+  único, status e tipo do resumo; o Python tem 4 casos novos (replay com/sem
+  resumo, mapeamento do logger, deduplicação). Build: 1.162.564 B de flash
+  (29%) e 124.576 B de RAM global (38%).
+- **Etapa 4 (dashboard):** a exibição do segmento foi centralizada em
+  `rotularSegmento()`: `CONCLUIDO` → "Concluído", `EMERGENCIA`/`FALHA` →
+  "Interrompido", senão "Lado N de 4". Isso evita o "5 de 4" interno e
+  cobre interrupção. `tests/python/test_dashboard.py` roda a função com Node
+  (AGUARDO, lados 1–4, estados finais) e o teste de formato em
+  `test_ferramentas.py` foi atualizado para a nova implementação.
+- **Limite e próximo passo:** não houve ensaio no solo. É preciso gravar o
+  firmware, colocar o robô no solo e rodar uma reta/pivô isolado com o novo
+  logging para validar os CSVs. Nenhum parâmetro de movimento foi alterado.
+  As Etapas 1, 2 e 5 seguem pendentes de medição física, com o protocolo no
+  plano.
+
+## 📄 Diagnóstico V5, core 3.1.2, calibração de bitola e correção de sinal na reta (27/12/2026)
+
+- **Investigação dos testes anteriores (25/12/2026):** os logs de `robo_monitor/logs/` mostraram dois problemas: (1) IMU retornando `0.0°` / `+0.00 °/s` no teste das 19:15; (2) divergência severa de `53.78°` no teste das 21:43 (`yawReal 392.88°` vs `yawOdom 315.65°`), com IMU positiva e odometria negativa em todas as retas (chegando a `+15.32°` na reta 4).
+- **Hardware da IMU validado:** `diag_i2c_bmi160` gravado na `COM4` confirmou a BMI160 genuína (`0x68`, Chip ID `0xD1`, `PMU_STATUS = 0x14`), com leituras estáveis em repouso e resposta correta ao movimento manual.
+- **Robustez no boot da IMU (`firmware_robo2wd_v5/imu_bmi160.h`):** adicionadas 3 retentativas para leitura de `CHIP_ID`, delays alinhados ao utilitário de diagnóstico (`100 ms` no soft-reset, `10 ms` após ranges) e verificação/retentativa de `PMU_STATUS (0x03)` para garantir giroscópio em modo normal. Fiação da IMU também revisada fisicamente.
+- **Regra rígida do core ESP32 (`esp32:esp32@3.1.2`):** a tentativa de compilar com `3.3.12` falhou no link por estouro de `.dram0.bss` (+2.088 B). O core `3.1.2` foi reinstalado e a regra foi registrada em `docs/INICIO_V5.md` e `docs/MANUAL_TECNICO.md`.
+- **Calibração da bitola (`DIST_RODAS_MM`):** no teste `⟳ Pivô 360`, a IMU marcou `+366.6°` (confirmado fisicamente ~365° no solo) enquanto a odometria marcou `341.8°`. `DIST_RODAS_MM` foi ajustada de `120.0f` para **`111.9f`** em `config.h`. No `⟳ Pivô 360` seguinte (após revisão da fiação), a divergência caiu de `+24.8°` para `+13.9°` (`yawReal +363.8°` vs `yawOdom 349.9°`).
+- **Antecipação do pivô (`PIVO_ANTECIPACAO_GRAUS`):** ajustada de `3.7f` para **`5.7f`** em `config.h` para compensar os ~5–7° de inércia pós-corte observados.
+- **Feedforward temporariamente revertido para curva média:** `pid_controller.h` voltou a chamar `curvaPWM_paraRPM` (curva média da V4) para isolar o comportamento das retas.
+- **Bug crítico corrigido — feedback positivo na correção de rumo das retas (`firmware_robo2wd_v5.ino`):**
+  - Linha 497 fazia `sync_corr += yawError * IMU_KP_YAW_RETA;` com `out1 -= sync_corr; out2 += sync_corr;`.
+  - Como `yawError > 0` indica desvio para a esquerda (anti-horário), o `+=` reduzia o motor esquerdo (`out1`) e aumentava o direito (`out2`), **empurrando o robô ainda mais para a esquerda**.
+  - Corrigido para `sync_corr -= yawError * IMU_KP_YAW_RETA;`.
+- **Resultado do quadrado via WebSocket (`ws://robo.local:81/`) após correção (bateria baixa: 7.10–7.20 V sob carga):**
+  - `yawAbs` (corte IMU): `399.94°` → **`357.66°`**
+  - `yawReal` (IMU final): `424.68°` → **`377.34°`** (-47.34°)
+  - `yawOdom` (final): `320.71°` → **`339.26°`** (+18.55°)
+  - Divergência no corte: `79.23°` → **`18.40°`** (4,3× menor)
+  - Pivôs: `90.58°`, `90.00°`, `89.00°`, `90.75°`
+  - Retas: `RETA 1` `+51.82°` → **`+4.33°`**; `RETA 3` **`+2.32°`**; `RETA 4` **`+0.58°`**.
+- **Pendência para o próximo ciclo:** recarregar a bateria LiPo 2S (100%) antes de novos testes, validar um quadrado completo com carga cheia e decidir se mantemos a curva média ou voltamos ao feedforward individual por motor. Atualizar os valores esperados dos testes nativos que dependem de `DIST_RODAS_MM` (`120.0f` → `111.9f`) e `PIVO_ANTECIPACAO_GRAUS` (`3.7f` → `5.7f`).
+
 ## 📄 Feedforward por motor e quadrado V5 (22/12/2026)
 
 - **Compensação individual:** `pid_controller.h` passou a interpolar a curva PWM×RPM medida separadamente para M1/esquerdo e M2/direito. Cada PID recebe a curva do próprio motor; o controle de sincronismo por ticks permanece ativo. A curva individual foi medida para avanço; em ré o firmware ainda supõe simetria em torno do neutro.
