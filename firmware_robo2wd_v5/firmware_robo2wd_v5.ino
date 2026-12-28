@@ -147,6 +147,8 @@ float g_yawPrevAmostra = 0.0f; // Yaw relativo da amostra anterior (para integra
 // Rumo global por ODOMETRIA (ticks com sinal): fonte independente da IMU, usada para
 // detectar divergencia entre o giroscopio e os encoders.
 float g_yawOdom = 0.0f;
+// Rumo fundido em modo sombra (filtro complementar 1D adaptativo — nao atua no controle).
+float g_yawFundido = 0.0f;
 int32_t g_odomLastT1 = 0, g_odomLastT2 = 0;
 // Instrumentacao de diagnostico: total de ciclos e soma de (dT1 - dT2) integrados.
 uint32_t g_odomCiclos = 0;
@@ -315,6 +317,7 @@ void reancorarTrajetoria() {
     recorder.clear();
     g_yawAbs = 0.0f;
     g_yawOdom = 0.0f;
+    g_yawFundido = 0.0f;
     g_inerciaTotal = 0.0f;
     g_odomSoma = 0;
     g_odomCiclos = 0;
@@ -340,10 +343,12 @@ void reancorarTrajetoria() {
 void integrarRumo(uint32_t now, float dt, bool naPausa) {
     g_lastLoopTime = now;
 
+    float deltaImu = 0.0f;
     if (imu.isInitialized()) {
         imu.update(dt);
         float yawAmostra = imu.getYawAngleDeg();
         float delta = yawAmostra - g_yawPrevAmostra;
+        deltaImu = delta;
         if (naPausa) { g_inerciaImu += delta; g_inerciaTotal += delta; }
         else g_yawAbs += delta;
         g_yawPrevAmostra = yawAmostra;
@@ -353,12 +358,17 @@ void integrarRumo(uint32_t now, float dt, bool naPausa) {
     int32_t s2 = encoders.getTicksM2();
     int32_t d1 = s1 - g_odomLastT1;
     int32_t d2 = s2 - g_odomLastT2;
+    float dOdo = 0.0f;
     // Se os contadores foram zerados (novo segmento), re-sincroniza sem integrar.
     if (abs(d1) < 10000 && abs(d2) < 10000) {
-        float dOdo = ticksDeltaParaGraus(d1, d2);
+        dOdo = ticksDeltaParaGraus(d1, d2);
         if (naPausa) g_inerciaOdom += dOdo; else g_yawOdom += dOdo;
         g_odomCiclos++;
         g_odomSoma += (d1 - d2);
+    }
+    if (!naPausa) {
+        g_yawFundido = atualizarYawComplementar(g_yawFundido, deltaImu, dOdo,
+                                                pesoOdomAdaptativo(g_emLinhaReta));
     }
     g_odomLastT1 = s1;
     g_odomLastT2 = s2;
@@ -602,6 +612,7 @@ void enviarTelemetria(uint32_t now) {
     pkt.yaw        = yaw;
     pkt.yawAbs     = g_yawAbs;   // rumo global integrado (anti-horario = positivo)
     pkt.yawOdom    = g_yawOdom;  // rumo global por odometria (fonte independente)
+    pkt.yawFundido = g_yawFundido; // modo sombra (filtro complementar 1D)
     pkt.diverg     = g_yawAbs - g_yawOdom;
     pkt.gyroBias   = g_gyroBiasDps;
     pkt.odomSoma   = g_odomSoma;
@@ -734,12 +745,12 @@ void enviarTelemEspNow() {
     char buf[300];
     int n = snprintf(buf, sizeof(buf),
         "{\"ts\":%lu,\"st\":\"%s\",\"sd\":%d,\"of\":%d,\"yaw\":%.2f,\"yawAbs\":%.2f,"
-        "\"yawOdom\":%.2f,\"diverg\":%.2f,\"gyroBias\":%.3f,"
+        "\"yawOdom\":%.2f,\"yawFundido\":%.2f,\"diverg\":%.2f,\"gyroBias\":%.3f,"
         "\"yawReal\":%.2f,\"inercia\":%.2f,\"inerciaOdom\":%.2f,"
         "\"r1\":%.1f,\"r2\":%.1f,\"t1\":%ld,\"t2\":%ld,\"tg\":%ld,"
         "\"w1\":%u,\"w2\":%u,\"rt\":%.1f,\"vbat\":%.2f,\"vbatNivel\":%u}",
         (unsigned long)now, estadoStr, g_ladoAtual, QUADRADO_LADOS, yaw, g_yawAbs,
-        g_yawOdom, g_yawAbs - g_yawOdom, g_gyroBiasDps,
+        g_yawOdom, g_yawFundido, g_yawAbs - g_yawOdom, g_gyroBiasDps,
         g_yawAbs + g_inerciaTotal, g_inerciaImu, g_inerciaOdom,
         rpm1, rpm2, (long)t1, (long)t2, (long)g_targetTicks,
         (unsigned)g_lastPwm1, (unsigned)g_lastPwm2,

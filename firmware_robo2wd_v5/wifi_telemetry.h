@@ -67,6 +67,7 @@ struct TelemetryPacket {
     float       yaw;         // graus (com sinal, relativo ao início do segmento)
     float       yawAbs;      // graus (rumo global; zerado no start, usado no mapa 2D)
     float       yawOdom;     // graus (rumo por odometria dos encoders, ticks com sinal)
+    float       yawFundido;  // graus (filtro complementar 1D em modo sombra)
     float       diverg;      // graus (yawAbs - yawOdom): divergencia IMU x odometria
     float       gyroBias;    // graus/s (bias residual do giroscopio, medido no boot)
     int32_t     odomSoma;    // soma de (dT1 - dT2) integrada (diagnostico)
@@ -85,9 +86,24 @@ struct TelemetryPacket {
     float       vbat;        // tensao da bateria (V); -1 = desabilitado
     uint8_t     vbatNivel;   // 0 ok, 1 atencao, 2 critico
     uint32_t    loopMaxMs;   // maior intervalo entre duas iteracoes do loop desde a ultima amostra
-    float       secMs;       // duracao (ms) do pior bloco do loop desde a ultima amostra
-    uint8_t     secId;       // id do pior bloco: 1 Wi-Fi, 2 telemetria, 3 gravador, 4 bateria, 5 controle
-};
+        float       secMs;       // duracao (ms) do pior bloco do loop desde a ultima amostra
+        uint8_t     secId;       // id do pior bloco: 1 Wi-Fi, 2 telemetria, 3 gravador, 4 bateria, 5 controle
+        // Resumo do segmento finalizado (Etapa 3). resumoTs == 0 indica "sem resumo";
+        // o valor é publicado até o próximo segmento iniciar.
+        uint32_t    resumoTs;
+            uint32_t    resumoTsInicio;
+            uint32_t    resumoTsCorte;
+            uint32_t    resumoTsEst;
+            uint8_t     resumoLado;
+        uint8_t     resumoTipo;       // 0 = reta, 1 = pivô
+        uint8_t     resumoStatus;     // 0 = concluído, 1 = interrompido
+        int32_t     resumoCorte1, resumoCorte2;
+        int32_t     resumoEst1, resumoEst2;
+        float       resumoYawCorte;
+        float       resumoYawEst;
+        float       resumoInercia;
+        float       resumoVbat;
+    };
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Dashboard HTML embutido em PROGMEM
@@ -493,6 +509,14 @@ function sendCmd(cmd){
 
 // Badge colorido por estado
 const STATE_CLS = ['RETA','PIVO','AGUARDO','CONCLUIDO','EMERGENCIA','FALHA','PAUSA'];
+// Rótulo do segmento. CONCLUIDO/EMERGENCIA/FALHA não podem exibir o lado
+// interno (que chega a 5) contra o total de 4.
+function rotularSegmento(st, sd, of) {
+  if (st === 'CONCLUIDO') return 'Concluído';
+  if (st === 'EMERGENCIA' || st === 'FALHA') return 'Interrompido';
+  return 'Lado ' + sd + ' de ' + of;
+}
+
 function handle(d){
   lastTelemetryAt = Date.now();
   setConn(true);
@@ -501,8 +525,7 @@ function handle(d){
   badge.textContent = d.st;
   badge.className   = STATE_CLS.includes(d.st) ? d.st : 'AGUARDO';
   // Atualizar segmento
-  document.getElementById('segTxt').textContent = d.st === 'CONCLUIDO'
-    ? 'Concluído' : 'Lado '+d.sd+' de '+d.of;
+  document.getElementById('segTxt').textContent = rotularSegmento(d.st, d.sd, d.of);
   // Gráficos: só amostras de movimento. O robô publica telemetria a 2 Hz
   // quando está parado; empurrar essas amostras ociosas fazia a série sumir
   // para a esquerda. Numa nova execução, limpa o histórico e zera o tempo.
@@ -712,6 +735,7 @@ public:
         doc["yaw"] = roundf(pkt.yaw * 100.0f) / 100.0f;
         doc["yawAbs"] = roundf(pkt.yawAbs * 100.0f) / 100.0f;
         doc["yawOdom"] = roundf(pkt.yawOdom * 100.0f) / 100.0f;
+        doc["yawFundido"] = roundf(pkt.yawFundido * 100.0f) / 100.0f;
         doc["diverg"] = roundf(pkt.diverg * 100.0f) / 100.0f;
         doc["gyroBias"] = roundf(pkt.gyroBias * 1000.0f) / 1000.0f;
         doc["odomSoma"] = pkt.odomSoma;
@@ -730,8 +754,28 @@ public:
         doc["vbat"] = roundf(pkt.vbat * 100.0f) / 100.0f;
         doc["vbatNivel"] = pkt.vbatNivel;
         doc["lm"] = pkt.loopMaxMs;
-        doc["sr"] = roundf(pkt.secMs * 10.0f) / 10.0f;   // pior bloco (ms)
-        doc["si"] = pkt.secId;                            // id do pior bloco
+                doc["sr"] = roundf(pkt.secMs * 10.0f) / 10.0f;   // pior bloco (ms)
+                doc["si"] = pkt.secId;                            // id do pior bloco
+        // Resumo do segmento (Etapa 3): publicado apos o fim e limpo no
+        // inicio do proximo segmento (resumoTs == 0). A chave "rt" continua
+        // sendo o RPM alvo; o tipo do segmento usa "rtype" para nao sobrescrever.
+        if (pkt.resumoTs != 0) {
+            doc["rs"] = pkt.resumoTs;
+            doc["rti"] = pkt.resumoTsInicio;
+            doc["rtc"] = pkt.resumoTsCorte;
+            doc["rte"] = pkt.resumoTsEst;
+            doc["rl"] = pkt.resumoLado;
+            doc["rtype"] = pkt.resumoTipo;
+            doc["rc1"] = pkt.resumoCorte1;
+            doc["rc2"] = pkt.resumoCorte2;
+            doc["re1"] = pkt.resumoEst1;
+            doc["re2"] = pkt.resumoEst2;
+            doc["ryc"] = roundf(pkt.resumoYawCorte * 100.0f) / 100.0f;
+            doc["rye"] = roundf(pkt.resumoYawEst * 100.0f) / 100.0f;
+            doc["ri"] = roundf(pkt.resumoInercia * 100.0f) / 100.0f;
+            doc["rv"] = roundf(pkt.resumoVbat * 100.0f) / 100.0f;
+            doc["rst"] = pkt.resumoStatus;
+        }
 
         // Arduino Core 3.1.x (String::operator=(const char*)) chama strlen()
         // sem tratar nullptr. O Writer de String do ArduinoJson começa com
