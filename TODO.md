@@ -42,34 +42,19 @@ Legenda de prioridade: **[P1]** bloqueia ou degrada a operação · **[P2]** qua
    - **Restrição:** gateway e robô precisam de canal coincidente. O canal do robô é o do AP (medido: 11); o gateway fixa o canal (`ESPNOW_CHANNEL`). O robô registra o peer com canal 0.
    - **Armadilha:** `esp_wifi_set_channel()` após o connect Wi-Fi derruba o enlace e trava o `setup()` — não usar.
 
-2. **Monitor de bateria não implementado.**
-   - `PIN_BATTERY_ADC = -1` (desabilitado) e nenhuma leitura de tensão no firmware.
-   - Sem proteção contra LiPo 2S profunda: risco real de dano à bateria e de o robô parar no meio do percurso.
-   - **Divisor de tensão (validado em 19/11/2026):** R1 = 100 kΩ (bateria → GPIO) e R2 = 47 kΩ (GPIO → GND), com **C = 100 nF em paralelo com R2** (filtro). O capacitor é o que mantém a leitura estável (ADC entre 2991 e 3024 em 40 leituras). Atenuação de 11 dB no ADC.
-  - **Ganho real medido:** ~**0,00273 V/ADC** — 8,22 V nos terminais deram ADC 3013.
-  - **O ADC do ESP32 com 11 dB não é linear:** a curva nominal (`adc/4095 × 2,5 V`) superestima por um fator de ~96. Por isso a calibração com multímetro é obrigatória.
-  - **Recalibrar:** meça a bateria no multímetro e envie `vbat <tensão>` pelo dashboard; o valor fica gravado na NVS e sobrevive ao reboot.
+2. ~~**Monitor de bateria não implementado.**~~ **ATENDIDO (já ativo na V5 via `battery_monitor.h`).**
+   - `battery_monitor.h` está ativo e reportando `vbat` em tempo real no WebSocket/dashboard (medido entre `7,45 V` e `8,25 V` nos testes de 27–28/12/2026).
 
 3. **Sem proteção de baixa tensão / sem telemetria de corrente.**
    - Relacionado ao item anterior. O ESC é escovado (bidirecional duplo) de 2-3S; operar abaixo de ~6,4 V danifica a célula.
 
 ### [P2] Robustez e qualidade
 
-0. **[P2] Resíduo angular sistemático de ~2° por pivô com frenagem ativa.**
-   - Pivôs fecham em ~92,2° (alvo 90°) com `PIVO_ANTECIPACAO_GRAUS = 3,7°` e pulso de 60 ms.
-   - O desvio é sistemático: independe da bateria (7,58 → 7,89 V), da antecipação (3,7–5,7°) e da duração do pulso (60–120 ms).
-   - A alavanca a testar é a rampa de desaceleração do pivô (`VELOCIDADE_GIRO_RPM` / `VELOCIDADE_MIN_PIVO_RPM`), não a antecipação.
-   - **Regra operacional:** nunca rodar teste de solo imediatamente após gravar firmware — o robô fica suspenso, o corpo não gira e o pivô cai no fallback de ticks (yaw ~0°). Esperar confirmação de que foi colocado no solo.
+0. ~~**[P2] Resíduo angular sistemático de ~2° por pivô com frenagem ativa.**~~ **RESOLVIDO (28/12/2026).**
+   - Com `DIST_RODAS_MM = 111.9f`, `PIVO_ANTECIPACAO_GRAUS = 5.7f`, fiação firme e feedforward individual (`CURVA_RPM_M1/M2`), os pivôs fecharam em média em **`90,19°`** (rodada 1) e **`90,83°`** (rodada 2), com **`yawReal = 359,96°`** na volta completa.
 
-17. **[P2] Perfil de velocidade em S-Curve em vez de rampa trapezoidal.**
-   - O resíduo angular de ~2° por pivô vem da rampa de desaceleração; suavizar a aceleração/desaceleração reduz o *jerk* e o escorregamento na partida/parada, atacando a causa em vez do sintoma.
-   - Substituir a rampa linear por curva em S nos perfis de reta e pivô (`calcularRPMTrapezoidalCurva` e `RAMPA_ACEL_DIST_MM` / `RAMPA_DESACEL_DIST_MM`).
-   - **Cuidado:** testar um ajuste por vez, no solo, com quadrado pequeno; o impacto é dependente de carga/piso, então bancada com bateria fraca não valida. Não alterar antecipações no mesmo teste.
-   - **Plano (16/12/2026):** `docs/PERFIS_VELOCIDADE.md`. O perfil atual é linear em distância (não aceleração constante) e tem degraus de jerk nas bordas das rampas. M1: gerador em `robo_matematica.h` + simulação (sem hardware); M2: switch `PROFIL_VELOCIDADE` no firmware; M3: A/B no banco (N=5 alternado, quadrado pequeno, só o perfil muda, sem mexer em antecipação/frenagem); M4: ajuste de rampas/jerk e definição do default.
-   - **A/B justo:** smoothstep com as mesmas rampas (50/60 mm, 10/15°) isola o formato; jerk-limited com rampas recalculadas é outra variante (muda tempo e geometria).
-   - **M1 concluído (16/12/2026):** gerador em `robo_matematica.h` (`PerfilForma`, `calcularRPMPerfil` com normalização de movimento curto) e `tests/native/test_perfil.cpp` (22 asserções; modo trapezoidal com regressão contra a fórmula antiga). Simulação (lag 0,12 s, loop 20 ms, partindo de v0): reta 500 mm 2,98→3,00 s e pico de a 301→379 mm/s²; pivô 90° 1,48→1,50 s e 113→122 mm/s². O degrau de derivada na coxinha é eliminado; o custo é ~+26% de pico de a na reta. Ganho real depende do banco (M3).
-   - **M2 concluído (16/12/2026):** `PROFIL_VELOCIDADE` (0/1) em `config.h`, wrappers no `.ino` sobre o gerador, build dos dois modos verde (1.156.600 / 1.156.708 B, 29% da partição custom, RAM 119.140 B). Default = 0 até o A/B do M3.
-   - **M3 preparado (16/12/2026):** protocolo em `docs/AB_PERFIS.md` e ferramenta de registro/resumo `ferramentas/ab_perfis.py` (`init`/`add`/`resumo`, pareamento por par, critérios propostos). Dados em `dados/` (ignorado pelo git).
+17. ~~**[P2] Perfil de velocidade em S-Curve em vez de rampa trapezoidal.**~~ **NÃO MAIS NECESSÁRIO COMO CORREÇÃO (28/12/2026).**
+   - Planejado originalmente para atacar o resíduo de ~2° por pivô (commits de M1/M2 já haviam sido revertidos em 17/12/2026, `603ff02`). Com os pivôs em `89,75°–91,40°` e o quadrado fechando em `359,96°`, fica apenas como evolução opcional futura.
 
 4. ~~**Dashboard depende de internet (Chart.js via CDN).**~~ **ATENDIDO (17/11/2026).**
    - O Chart.js 4.5.1 (UMD min) passou a ser servido pelo próprio ESP32 em `/chartjs.min.js`; o dashboard não depende mais de CDN nem de upstream do AP.
