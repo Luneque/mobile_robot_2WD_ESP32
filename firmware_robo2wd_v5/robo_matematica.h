@@ -55,4 +55,28 @@ static inline bool atingiuMetaPivo(int32_t avgTicks, float yawAbs,
             (avgTicks >= (int32_t)(targetTicks * PIVO_FALLBACK_FATOR)));
 }
 
+// ────────────────────────────────────────────────────────────────────────────
+// Fusao sensorial (filtro complementar 1D adaptativo para Yaw).
+//
+// Combina o incremento rapido do giroscopio (IMU) com a referencia de
+// odometria de encoders, com peso adaptativo por tipo de segmento:
+//   - em RETA: peso pequeno para odometria (contem drift lento da IMU);
+//   - em PIVO: peso zero por padrao (IMU tem menos derrapagem que os pneus).
+// ────────────────────────────────────────────────────────────────────────────
+
+static inline float pesoOdomAdaptativo(bool emLinhaReta,
+                                       float pesoReta = 0.03f,
+                                       float pesoPivo = 0.0f) {
+    return emLinhaReta ? pesoReta : pesoPivo;
+}
+
+static inline float atualizarYawComplementar(float yawFundido,
+                                             float dYawImu,
+                                             float dYawOdom,
+                                             float pesoOdom) {
+    if (pesoOdom < 0.0f) pesoOdom = 0.0f;
+    if (pesoOdom > 1.0f) pesoOdom = 1.0f;
+    return yawFundido + ((1.0f - pesoOdom) * dYawImu) + (pesoOdom * dYawOdom);
+}
+
 #endif

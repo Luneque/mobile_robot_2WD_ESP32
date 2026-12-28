@@ -47,8 +47,8 @@ int main() {
     verificar("500 mm -> 10417 ticks", ticksParaMm(500.0f) == 10417,
               "truncamento diferente do esperado");
 
-    // Pivo de 90 graus: arco = pi * 120 * 0.25 = 94,248 mm -> 1963 ticks.
-    verificar("pivo 90 graus -> 1963 ticks", ticksParaArcoPivo(90.0f) == 1963,
+    // Pivo de 90 graus: arco = pi * 111.9 * 0.25 = 87,886 mm -> 1831 ticks.
+    verificar("pivo 90 graus -> 1831 ticks", ticksParaArcoPivo(90.0f) == 1831,
               "bitola ou truncamento divergente");
     int32_t diferencaTicks360 = ticksParaArcoPivo(360.0f) - 4 * ticksParaArcoPivo(90.0f);
     verificar("pivo 360 graus -> cerca de 4x o alvo de 90",
