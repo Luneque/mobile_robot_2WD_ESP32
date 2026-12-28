@@ -66,11 +66,12 @@ Teste_car_0/
 │   ├── firmware_robo2wd_v2/   # Versão 2: MCPWM + PCNT em loops bloqueantes
 │   ├── firmware_robo2wd_v3/   # Versão 3: FSM + Perfil Trapezoidal + IMU (com fio/serial)
 │   └── firmware_robo2wd_v4/   # Versão 4: baseline funcional com Wi-Fi/dashboard
-├── diag_pcnt/                 # Utilitário de diagnóstico e calibração de encoders em hardware
-├── diag_i2c_bmi160/           # Utilitário de diagnóstico I2C e leitura da IMU BMI160
-├── calib_imu_polaridade/      # Ferramenta de validação da polaridade do eixo Z da IMU
-├── diag_motor_curve/          # Utilitário de bancada: curva PWM x RPM dos motores
-├── diag_encoders/             # [LEGADO V1] Utilitário de teste de encoders (pinout GPIO 23/22)
+├── diagnosticos/              # Utilitários de diagnóstico e calibração em bancada
+│   ├── diag_pcnt/             # Diagnóstico e calibração de encoders em hardware
+│   ├── diag_i2c_bmi160/       # Diagnóstico I2C e leitura da IMU BMI160
+│   ├── calib_imu_polaridade/  # Validação da polaridade do eixo Z da IMU
+│   ├── diag_motor_curve/      # Curva PWM x RPM dos motores
+│   └── diag_encoders/         # [LEGADO V1] Teste de encoders (pinout GPIO 23/22)
 └── docs/                      # Documentação técnica e de engenharia
     ├── FSD.md                 # Especificação funcional herdada da V4 (v4.0.0)
     ├── INICIO_V5.md           # Estado inicial e critérios de referência da V5
