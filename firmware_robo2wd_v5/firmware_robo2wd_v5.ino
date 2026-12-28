@@ -492,10 +492,9 @@ void processarControleMovimento(uint32_t now) {
         float sync_corr = sync_error * K_SYNC;
 
         // Se a IMU estiver ativa, adiciona compensação de guinada (Yaw) para travar o rumo reto
-        // yawError > 0 = desviou para esquerda (anti-horario) -> acelerar M1 (esq) e reduzir M2 (dir)
-        // Como out1 -= sync_corr e out2 += sync_corr, a correcao precisa ser negativa (-=).
+        // Revertido para += em 28/12/2026: com -= as 4 retas desviaram +38 a +51 deg na IMU.
         if (imu.isInitialized()) {
-            sync_corr -= yawError * IMU_KP_YAW_RETA;
+            sync_corr += yawError * IMU_KP_YAW_RETA;
         }
 
         if (sync_corr > SYNC_CLAMP_US) sync_corr = SYNC_CLAMP_US;

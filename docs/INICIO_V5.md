@@ -21,6 +21,13 @@ USB conectado durante o movimento. Os resultados e limites desta validação
 estão em `DIARIO_ENGENHARIA.md` e
 `PLANO_MELHORIAS_TESTES_MOVIMENTO_V5.md`.
 
+Em 28/12/2026, após recarregar a bateria e **refazer fios soltos da fiação**,
+`sync_corr` foi restaurado para o **`+=` original** da V4/V5. No quadrado via
+WebSocket (bateria `7,62–7,65 V`), todas as retas e pivôs voltaram a alinhar
+entre IMU e odometria: retas `-1,76°` a `-2,53°` (IMU) vs `-1,79°` a `-2,26°`
+(odom), pivôs `90,86°–91,54°` (IMU), `yawReal = 356,92°` e `yawOdom = 350,86°`
+(diferença final `real − odom = +6,06°`).
+
 Em 27/12/2026, uma investigação dos desvios nas retas e ângulos identificou e
 corrigiu: (1) **feedback positivo** na correção de rumo em linha reta
 (`sync_corr += yawError * IMU_KP_YAW_RETA` → `-=`); (2) retentativas e checagem

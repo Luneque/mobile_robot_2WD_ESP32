@@ -578,6 +578,15 @@ Medição em bancada/solo com 4 pivôs: a **8,20 V** o giro real médio foi **90
   As Etapas 1, 2 e 5 seguem pendentes de medição física, com o protocolo no
   plano.
 
+## 📄 Causa raiz confirmada (fiação) e restauração de `+=` (28/12/2026)
+
+- **Investigação com bateria cheia (`7.82–7.91 V`):** mesmo após recarregar a LiPo 2S, tanto `-=` quanto `+=` apresentavam desvios elevados nas retas (`+38° a +51°` com `-=`; `+12° a +39°` com `+=`) e divergência final acima de `125°`, enquanto os pivôs seguiam consistentes.
+- **Reversão do sinal:** `sync_corr` em `firmware_robo2wd_v5/firmware_robo2wd_v5.ino` foi revertido de `-=` de volta para o **`+=` original** da V4/V5.
+- **Causa raiz física identificada:** revisão da fiação encontrou fios soltos. Após refazer a fiação (mantendo `+=`, `DIST_RODAS_MM = 111.9f`, `PIVO_ANTECIPACAO_GRAUS = 5.7f` e curva média), o comportamento voltou ao esperado no quadrado via WebSocket (`ws://192.168.0.103:81/`, bateria `7.62–7.65 V`):
+  - **Retas 1–4:** IMU `-2.53°`, `-1.76°`, `-1.99°`, `-2.09°` | Odometria `-1.79°`, `-2.26°`, `-2.16°`, `-2.26°` (mesmo sinal e magnitude).
+  - **Pivôs 1–4:** IMU `90.86°`, `91.47°`, `91.43°`, `91.54°` | Odometria `90.90°`, `88.15°`, `92.23°`, `88.05°`.
+  - **Fechamento angular:** `yawReal = 356.92°` (erro `-3.08°`), `yawOdom = 350.86°` (diferença `real − odom = +6.06°`).
+
 ## 📄 Diagnóstico V5, core 3.1.2, calibração de bitola e correção de sinal na reta (27/12/2026)
 
 - **Investigação dos testes anteriores (25/12/2026):** os logs de `robo_monitor/logs/` mostraram dois problemas: (1) IMU retornando `0.0°` / `+0.00 °/s` no teste das 19:15; (2) divergência severa de `53.78°` no teste das 21:43 (`yawReal 392.88°` vs `yawOdom 315.65°`), com IMU positiva e odometria negativa em todas as retas (chegando a `+15.32°` na reta 4).
