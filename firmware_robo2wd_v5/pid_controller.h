@@ -103,9 +103,11 @@ public:
         // corrigida pelo fator de carga do robo no solo. O PID passa a corrigir so o erro.
         float ff = 0.0f;
         if (target > 1.0f) {
-            ff = curvaPWM_paraRPM(target / CURVA_FATOR_CARGA) - _neutral;
+            ff = curvaPWM_paraRPMMotor(target / CURVA_FATOR_CARGA,
+                                       _curvaRpmMotor) - _neutral;
         } else if (target < -1.0f) {
-            ff = -(curvaPWM_paraRPM(-target / CURVA_FATOR_CARGA) - _neutral);
+            ff = -(curvaPWM_paraRPMMotor(-target / CURVA_FATOR_CARGA,
+                                        _curvaRpmMotor) - _neutral);
         }
 
         float output = _neutral + ff + (_kp * error) + (_ki * _integral) + (_kd * derivative);

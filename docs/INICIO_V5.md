@@ -21,6 +21,13 @@ USB conectado durante o movimento. Os resultados e limites desta validação
 estão em `DIARIO_ENGENHARIA.md` e
 `PLANO_MELHORIAS_TESTES_MOVIMENTO_V5.md`.
 
+No mesmo dia, com a fiação firme, o **feedforward individual por motor**
+(`CURVA_RPM_M1/M2`) foi reativado em `pid_controller.h` e reduziu o erro pela
+metade (`gyroBias = 0,002 °/s`, bateria `7,49–7,55 V`): retas `-0,46°` a
+`-1,66°` (soma `-4,09°`), pivôs `89,75°–90,41°` (média `90,19°`),
+`yawReal = 356,67°`, `yawOdom = 348,53°` e divergência no corte `-8,02°`. Essa
+é a configuração vigente da V5.
+
 Em 28/12/2026, após recarregar a bateria e **refazer fios soltos da fiação**,
 `sync_corr` foi restaurado para o **`+=` original** da V4/V5. No quadrado via
 WebSocket (bateria `7,62–7,65 V`), todas as retas e pivôs voltaram a alinhar

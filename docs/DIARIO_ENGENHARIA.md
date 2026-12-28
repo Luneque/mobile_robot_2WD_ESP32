@@ -578,6 +578,15 @@ Medição em bancada/solo com 4 pivôs: a **8,20 V** o giro real médio foi **90
   As Etapas 1, 2 e 5 seguem pendentes de medição física, com o protocolo no
   plano.
 
+## 📄 Reativação do feedforward individual — melhor resultado V5 (28/12/2026)
+
+- **Teste com fiação refeita:** `pid_controller.h` voltou a usar `curvaPWM_paraRPMMotor` (curvas individuais `CURVA_RPM_M1/M2`). Uma primeira tentativa foi descartada por movimento durante o boot (`gyroBias = -5.877 °/s`).
+- **Quadrado válido via WebSocket (`gyroBias = 0.002 °/s`, bateria `7.49–7.55 V`):**
+  - **Retas 1–4:** IMU `-1.14°`, `-1.66°`, `-0.83°`, `-0.46°` (soma **`-4.09°`**, metade dos `-8.37°` da curva média) | Odometria `-1.08°`, `-1.23°`, `-1.18°`, `-1.35°`.
+  - **Pivôs 1–4:** IMU `90.41°`, `89.75°`, `90.33°`, `90.26°` (média **`90.19°`**, erro `+0.19°`).
+  - **Fechamento angular:** `yawReal = 356.67°`, `yawOdom = 348.53°`, divergência no corte **`-8.02°`** (antes `-14.64°`).
+- **Conclusão:** manter o feedforward individual e `PIVO_ANTECIPACAO_GRAUS = 5.7f` como configuração vigente da V5.
+
 ## 📄 Causa raiz confirmada (fiação) e restauração de `+=` (28/12/2026)
 
 - **Investigação com bateria cheia (`7.82–7.91 V`):** mesmo após recarregar a LiPo 2S, tanto `-=` quanto `+=` apresentavam desvios elevados nas retas (`+38° a +51°` com `-=`; `+12° a +39°` com `+=`) e divergência final acima de `125°`, enquanto os pivôs seguiam consistentes.
