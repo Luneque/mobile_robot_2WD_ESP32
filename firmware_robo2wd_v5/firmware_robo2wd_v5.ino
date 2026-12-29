@@ -494,13 +494,15 @@ void processarControleMovimento(uint32_t now) {
     float targetRpmM1 = 0.0f;
     float targetRpmM2 = 0.0f;
 
+    float fatorVbat = COMPENSACAO_VBAT_ATIVA ? calcularFatorVbat(g_vbat) : 1.0f;
+
     if (g_emLinhaReta) {
         float rpmTrapezio = calcularRPMTrapezoidalReta(avgTicks, g_targetTicks);
         targetRpmM1 = g_sentidoReta * rpmTrapezio;
         targetRpmM2 = g_sentidoReta * rpmTrapezio;
 
-        float out1 = pid1.compute(targetRpmM1, rpm1, dt);
-        float out2 = pid2.compute(targetRpmM2, rpm2, dt);
+        float out1 = pid1.compute(targetRpmM1, rpm1, dt, fatorVbat);
+        float out2 = pid2.compute(targetRpmM2, rpm2, dt, fatorVbat);
 
         // Sincronismo Cruzado Híbrido: Encoders + Correção Giroscópica da IMU
         float sync_error = (float)(encoders.getTicksM1() - encoders.getTicksM2());
@@ -535,8 +537,8 @@ void processarControleMovimento(uint32_t now) {
         targetRpmM1 = (g_sentidoGiro > 0) ?  rpmTrapezio : -rpmTrapezio;
         targetRpmM2 = (g_sentidoGiro > 0) ? -rpmTrapezio :  rpmTrapezio;
 
-        float out1 = pid1.compute(targetRpmM1, rpm1, dt);
-        float out2 = pid2.compute(targetRpmM2, rpm2, dt);
+        float out1 = pid1.compute(targetRpmM1, rpm1, dt, fatorVbat);
+        float out2 = pid2.compute(targetRpmM2, rpm2, dt, fatorVbat);
 
         // Sincronismo Cruzado em Pivô (apenas encoders):
         // A IMU já atua no pivô pelo critério de parada e pelo mapeamento do perfil trapezoidal.

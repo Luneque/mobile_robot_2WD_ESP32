@@ -79,6 +79,18 @@ int main() {
     check(std::fabs(yFundQ - yImuQ) < 0.2f,
           "fixture quadrado: fusao mantem fechamento proximo de 360 deg");
 
+    // 7. Compensacao dinamica de tensao (calcularFatorVbat)
+    check(perto(calcularFatorVbat(0.0f), 1.0f), "vbat invalida -> fator 1.0");
+    check(perto(calcularFatorVbat(7.50f), 1.0f), "vbat nominal 7.50V -> fator 1.0");
+    check(perto(calcularFatorVbat(8.00f), 7.50f / 8.00f, 1e-3f),
+          "vbat 8.00V reduz feedforward (~0.9375)");
+    check(perto(calcularFatorVbat(7.20f), 7.50f / 7.20f, 1e-3f),
+          "vbat 7.20V aumenta feedforward (~1.0417)");
+    check(perto(calcularFatorVbat(12.0f), VBAT_FATOR_MIN),
+          "vbat alta saturada em VBAT_FATOR_MIN");
+    check(perto(calcularFatorVbat(5.0f), VBAT_FATOR_MAX),
+          "vbat baixa saturada em VBAT_FATOR_MAX");
+
     printf("\n%d testes, %d falhas\n", g_ok + g_falha, g_falha);
     return g_falha ? 1 : 0;
 }

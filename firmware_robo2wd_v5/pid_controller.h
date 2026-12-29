@@ -82,7 +82,7 @@ public:
         _kd = kd;
     }
 
-    float compute(float target, float current, float dt_sec) {
+    float compute(float target, float current, float dt_sec, float vbatFactor = 1.0f) {
         if (abs(target) < 0.5f && abs(current) < 2.0f) {
             reset();
             return _neutral;
@@ -109,6 +109,7 @@ public:
             ff = -(curvaPWM_paraRPMMotor(-target / CURVA_FATOR_CARGA,
                                         _curvaRpmMotor) - _neutral);
         }
+        ff *= vbatFactor;
 
         float output = _neutral + ff + (_kp * error) + (_ki * _integral) + (_kd * derivative);
 

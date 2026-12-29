@@ -151,6 +151,14 @@
 //   1 = ativo: usa g_yawFundido como rumo global de referencia (yawAbs / yawReal / diverg)
 #define FUSAO_SENSORIAL_ATIVA  0
 
+// Compensacao dinamica de tensao da bateria no feedforward do PID:
+//   0 = desligado (default)
+//   1 = escala o termo feedforward por clamp(VBAT_REF_V / g_vbat, MIN, MAX)
+#define COMPENSACAO_VBAT_ATIVA 0
+#define VBAT_REF_V             7.50f
+#define VBAT_FATOR_MIN         0.85f
+#define VBAT_FATOR_MAX         1.15f
+
 // Guarda mínima de ticks do pivô: só aceita o yaw da IMU depois que a
 // odometria confirma movimento real (~9,6 mm de arco), evitando cortar por
 // um pico de yaw antes de o robô sair do lugar.

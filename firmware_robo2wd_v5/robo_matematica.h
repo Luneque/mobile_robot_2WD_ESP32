@@ -79,4 +79,16 @@ static inline float atualizarYawComplementar(float yawFundido,
     return yawFundido + ((1.0f - pesoOdom) * dYawImu) + (pesoOdom * dYawOdom);
 }
 
+// ────────────────────────────────────────────────────────────────────────────
+// Compensacao dinamica de tensao da bateria (escala do feedforward).
+// ────────────────────────────────────────────────────────────────────────────
+
+static inline float calcularFatorVbat(float vbat) {
+    if (!(vbat > 1.0f)) return 1.0f;
+    float fator = VBAT_REF_V / vbat;
+    if (fator < VBAT_FATOR_MIN) return VBAT_FATOR_MIN;
+    if (fator > VBAT_FATOR_MAX) return VBAT_FATOR_MAX;
+    return fator;
+}
+
 #endif
