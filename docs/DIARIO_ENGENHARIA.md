@@ -578,6 +578,21 @@ Medição em bancada/solo com 4 pivôs: a **8,20 V** o giro real médio foi **90
   As Etapas 1, 2 e 5 seguem pendentes de medição física, com o protocolo no
   plano.
 
+## 📄 Teste A/B 3×3 da fusão sensorial (29/12/2026)
+
+- **Protocolo:** 3 quadrados consecutivos com `FUSAO_SENSORIAL_ATIVA = 1` (filtro complementar 1D em `robo_matematica.h`) seguidos de 3 quadrados consecutivos com `FUSAO_SENSORIAL_ATIVA = 0` (IMU pura `g_yawAbs`), via WebSocket (`ws://192.168.0.103:81/`).
+- **Fusão ATIVADA (`gyroBias = -0.001 °/s`, bateria média `7.92 V`):**
+  - 1/3: `yawReal = 348.10°`, `yawOdom = 344.97°`, `diverg = -13.20°`, `PIVO 4 = 89.97°`
+  - 2/3: `yawReal = 353.51°`, `yawOdom = 349.61°`, `diverg = -12.79°`, `PIVO 4 = 91.55°`
+  - 3/3: `yawReal = 362.63°`, `yawOdom = 349.12°`, `diverg = -7.33°`, `PIVO 4 = 92.20°`
+  - **Médias:** `yawReal = 354.75°`, `|yawReal - 360| = 7.01°`, `diverg = -11.11°`.
+- **Fusão DESATIVADA (`gyroBias = +0.002 °/s`, bateria média `7.85 V`):**
+  - 1/3: `yawReal = 358.42°`, `yawOdom = 348.28°`, `diverg = -6.04°`, `PIVO 4 = 90.79°`
+  - 2/3: `yawReal = 362.68°`, `yawOdom = 353.32°`, `diverg = -13.47°`, `PIVO 4 = 92.69°`
+  - 3/3: `yawReal = 361.54°`, `yawOdom = 352.83°`, `diverg = -14.26°`, `PIVO 4 = 91.88°`
+  - **Médias:** `yawReal = 360.88°`, `|yawReal - 360| = 1.93°`, `diverg = -11.26°`.
+- **Decisão:** manter **`FUSAO_SENSORIAL_ATIVA = 0`** como padrão (já gravado na `COM4`), preservando o filtro complementar apenas em modo sombra na telemetria (`yawFundido`).
+
 ## 📄 Reativação do feedforward individual — melhor resultado V5 (28/12/2026)
 
 - **Teste com fiação refeita:** `pid_controller.h` voltou a usar `curvaPWM_paraRPMMotor` (curvas individuais `CURVA_RPM_M1/M2`). Uma primeira tentativa foi descartada por movimento durante o boot (`gyroBias = -5.877 °/s`).
