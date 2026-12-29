@@ -146,6 +146,11 @@
 // atuar na rampa/velocidade do pivô, nao na antecipacao.
 #define PIVO_ANTECIPACAO_GRAUS 5.7f  // Ajustado em 27/12/2026 (3.7 -> 5.7) para compensar ~5-7 deg de inercia/overshoot
 
+// Fusao sensorial (filtro complementar 1D em robo_matematica.h):
+//   0 = modo sombra (default): usa g_yawAbs no mapa/telemetria e envia g_yawFundido em paralelo
+//   1 = ativo: usa g_yawFundido como rumo global de referencia (yawAbs / yawReal / diverg)
+#define FUSAO_SENSORIAL_ATIVA  0
+
 // Guarda mínima de ticks do pivô: só aceita o yaw da IMU depois que a
 // odometria confirma movimento real (~9,6 mm de arco), evitando cortar por
 // um pico de yaw antes de o robô sair do lugar.

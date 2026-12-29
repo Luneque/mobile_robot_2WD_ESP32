@@ -147,8 +147,13 @@ float g_yawPrevAmostra = 0.0f; // Yaw relativo da amostra anterior (para integra
 // Rumo global por ODOMETRIA (ticks com sinal): fonte independente da IMU, usada para
 // detectar divergencia entre o giroscopio e os encoders.
 float g_yawOdom = 0.0f;
-// Rumo fundido em modo sombra (filtro complementar 1D adaptativo — nao atua no controle).
+// Rumo fundido em modo sombra (filtro complementar 1D adaptativo).
+// Quando FUSAO_SENSORIAL_ATIVA == 1 em config.h, passa a ser a referencia global.
 float g_yawFundido = 0.0f;
+
+static inline float yawGlobalAtivo() {
+    return FUSAO_SENSORIAL_ATIVA ? g_yawFundido : g_yawAbs;
+}
 int32_t g_odomLastT1 = 0, g_odomLastT2 = 0;
 // Instrumentacao de diagnostico: total de ciclos e soma de (dT1 - dT2) integrados.
 uint32_t g_odomCiclos = 0;
@@ -610,16 +615,16 @@ void enviarTelemetria(uint32_t now) {
     pkt.lado       = g_ladoAtual;
     pkt.totalLados = QUADRADO_LADOS;
     pkt.yaw        = yaw;
-    pkt.yawAbs     = g_yawAbs;   // rumo global integrado (anti-horario = positivo)
-    pkt.yawOdom    = g_yawOdom;  // rumo global por odometria (fonte independente)
-    pkt.yawFundido = g_yawFundido; // modo sombra (filtro complementar 1D)
-    pkt.diverg     = g_yawAbs - g_yawOdom;
+    pkt.yawAbs     = yawGlobalAtivo(); // rumo global integrado (anti-horario = positivo)
+    pkt.yawOdom    = g_yawOdom;        // rumo global por odometria (fonte independente)
+    pkt.yawFundido = g_yawFundido;     // filtro complementar 1D
+    pkt.diverg     = yawGlobalAtivo() - g_yawOdom;
     pkt.gyroBias   = g_gyroBiasDps;
     pkt.odomSoma   = g_odomSoma;
     pkt.odomCiclos = g_odomCiclos;
     pkt.inercia    = g_inerciaImu;
     pkt.inerciaOdom = g_inerciaOdom;
-    pkt.yawReal    = g_yawAbs + g_inerciaTotal;   // rumo real (cortes + todas as inercias)
+    pkt.yawReal    = yawGlobalAtivo() + g_inerciaTotal; // rumo real (cortes + todas as inercias)
     pkt.rpm1       = rpm1;
     pkt.rpm2       = rpm2;
     pkt.ticks1     = t1;
@@ -749,9 +754,9 @@ void enviarTelemEspNow() {
         "\"yawReal\":%.2f,\"inercia\":%.2f,\"inerciaOdom\":%.2f,"
         "\"r1\":%.1f,\"r2\":%.1f,\"t1\":%ld,\"t2\":%ld,\"tg\":%ld,"
         "\"w1\":%u,\"w2\":%u,\"rt\":%.1f,\"vbat\":%.2f,\"vbatNivel\":%u}",
-        (unsigned long)now, estadoStr, g_ladoAtual, QUADRADO_LADOS, yaw, g_yawAbs,
-        g_yawOdom, g_yawFundido, g_yawAbs - g_yawOdom, g_gyroBiasDps,
-        g_yawAbs + g_inerciaTotal, g_inerciaImu, g_inerciaOdom,
+        (unsigned long)now, estadoStr, g_ladoAtual, QUADRADO_LADOS, yaw, yawGlobalAtivo(),
+        g_yawOdom, g_yawFundido, yawGlobalAtivo() - g_yawOdom, g_gyroBiasDps,
+        yawGlobalAtivo() + g_inerciaTotal, g_inerciaImu, g_inerciaOdom,
         rpm1, rpm2, (long)t1, (long)t2, (long)g_targetTicks,
         (unsigned)g_lastPwm1, (unsigned)g_lastPwm2,
         emMovimento ? g_rpmAlvo : 0.0f,
@@ -793,8 +798,8 @@ void gravarAmostraRecorder(uint32_t now) {
     float rpmAlvo = (estadoAtual == ESTADO_EXECUTANDO_TRAJETORIA) ? g_rpmAlvo : 0.0f;
 
     recorder.sample(now, codigoEstadoRecorder(), (uint8_t)g_ladoAtual,
-                   yaw, g_yawAbs, g_yawOdom, g_yawAbs - g_yawOdom, g_gyroBiasDps,
-                   g_yawAbs + g_inerciaTotal,
+                   yaw, yawGlobalAtivo(), g_yawOdom, yawGlobalAtivo() - g_yawOdom, g_gyroBiasDps,
+                   yawGlobalAtivo() + g_inerciaTotal,
                    rpm1, rpm2, t1, t2, g_targetTicks,
                    g_lastPwm1, g_lastPwm2, rpmAlvo);
 }
