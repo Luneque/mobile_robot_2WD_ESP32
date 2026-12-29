@@ -578,6 +578,19 @@ Medição em bancada/solo com 4 pivôs: a **8,20 V** o giro real médio foi **90
   As Etapas 1, 2 e 5 seguem pendentes de medição física, com o protocolo no
   plano.
 
+## 📄 Compensação dinâmica de tensão (`COMPENSACAO_VBAT_ATIVA = 1`) e teste com carga (29/12/2026)
+
+- **Implementação:** `calcularFatorVbat(g_vbat)` em `robo_matematica.h` (`VBAT_REF_V = 7.50f`, *clamp* `[0.85, 1.15]`), escalando apenas o termo de feedforward (`ff`) em `pid_controller.h`. Gravado na `COM4` com `COMPENSACAO_VBAT_ATIVA = 1`.
+- **Quadrado sem carga extra (`vbat`: `7.73 → 7.67–7.69 V`, `gyroBias = 0.000 °/s`, 398 amostras):**
+  - Retas 1–4 (IMU): `-2.26°`, `-2.53°`, `-2.57°`, `-3.08°` (soma `-10.44°`)
+  - Pivôs 1–4 (IMU): `91.13°`, `90.80°`, `91.24°`, `91.62°` (média `91.20°`, inércia `+5.96°`)
+  - Fechamento: `yawReal = 354.34°`, `yawOdom = 348.48°` (`real − odom = +5.86°`), `diverg = -9.33°`.
+- **Quadrado com carga extra (`vbat`: `7.65 → 7.61–7.62 V`, `gyroBias = 0.000 °/s`, 436 amostras):**
+  - Retas 1–4 (IMU): `-2.14°`, `-0.64°`, `+0.18°`, `-0.82°` (soma **`-3.42°`**)
+  - Pivôs 1–4 (IMU): `88.22°`, `89.12°`, `89.45°`, `89.74°` (média `89.13°`, inércia **`+4.50°`**)
+  - Fechamento: `yawReal = 353.10°`, `yawOdom = 351.38°` (`real − odom = +1.72°`), `diverg = -9.89°`.
+- **Observação:** o peso extra aumentou a aderência dos pneus (derrapagem menor, `real − odom` de apenas `+1.72°` e retas bem mais retas) e reduziu a inércia pós-corte nos pivôs (`5.96° → 4.50°`).
+
 ## 📄 Teste A/B 3×3 da fusão sensorial (29/12/2026)
 
 - **Protocolo:** 3 quadrados consecutivos com `FUSAO_SENSORIAL_ATIVA = 1` (filtro complementar 1D em `robo_matematica.h`) seguidos de 3 quadrados consecutivos com `FUSAO_SENSORIAL_ATIVA = 0` (IMU pura `g_yawAbs`), via WebSocket (`ws://192.168.0.103:81/`).
