@@ -94,6 +94,44 @@ enum RecEstado {
     REC_EST_EMERGENCIA
 };
 
+// ─────────────────────────────────────────────────────────────────────────────
+// Resumo por segmento (Etapa 3 do plano)
+//
+// O gravador de amostras (REC) registra a série a 20 Hz. Para calibração,
+// cada segmento também precisa do ponto exato do corte (antes da inércia),
+// dos ticks depois da estabilização e do tempo/ângulo/bateria do trecho.
+// Esses valores são gravados em uma segunda tabela, impressa no dump depois
+// das amostras e serializada em linhas "SEG,..." para o replay e para o
+// logger remoto. O formato é estável e tem sua própria coluna de cabeçalho;
+// as linhas REC não mudam, então dumps antigos continuam válidos.
+// ─────────────────────────────────────────────────────────────────────────────
+#ifndef REC_SEG_MAX
+#define REC_SEG_MAX 8        // 8 segmentos por quadrado (o buffer é limpo no reancorar)
+#endif
+
+struct RecSegmento {
+    uint32_t tsInicio;       // início do movimento
+    uint32_t tsCorte;        // instante do corte (antes da inércia)
+    uint32_t tsEst;          // instante da estabilização (fim)
+    uint8_t  lado;           // segmento (1–4)
+    uint8_t  tipo;           // 0 = reta, 1 = pivô
+    uint8_t  status;         // 0 = concluído, 1 = interrompido
+    uint8_t  corteRegistrado;
+    int32_t  ticksCorte1;    // ticks no corte (roda esquerda)
+    int32_t  ticksCorte2;    // ticks no corte (roda direita)
+    int32_t  ticksEst1;      // ticks estabilizados (roda esquerda)
+    int32_t  ticksEst2;      // ticks estabilizados (roda direita)
+    int16_t  yawCorte_x10;   // graus * 10 no corte
+    int16_t  yawEst_x10;     // graus * 10 após a estabilização
+    int16_t  inercia_x10;    // graus * 10 (yawEst - yawCorte)
+    int16_t  vbat_x100;      // volts * 100 (-100 = desabilitado)
+};
+
+static const char REC_SEG_CSV_HEADER[] __attribute__((used)) =
+    "ts_ms,lado,tipo,ts_inicio_ms,ts_corte_ms,ts_est_ms,"
+    "ticks_corte_esq,ticks_corte_dir,ticks_est_esq,ticks_est_dir,"
+    "yaw_corte_deg,yaw_est_deg,inercia_deg,vbat_v,status";
+
 static inline const char* recEstadoTxt(uint8_t e) {
     switch (e) {
         case REC_EST_FALHA:     return "FALHA";
@@ -106,6 +144,23 @@ static inline const char* recEstadoTxt(uint8_t e) {
         case REC_EST_EMERGENCIA:return "EMERGENCIA";
         default:                return "AGUARDO";
     }
+}
+
+// Formata um resumo de segmento em uma linha "SEG,..." (SEG + 15 campos).
+// Usado pelo dump serial e pelo envio remoto; a ordem tem de bater com
+// REC_SEG_CSV_HEADER.
+static size_t formatarResumo(const RecSegmento& s, char* out, size_t outLen) {
+    if (outLen < 2) return 0;
+    int k = snprintf(out, outLen,
+        "SEG,%lu,%u,%s,%lu,%lu,%lu,%ld,%ld,%ld,%ld,%.2f,%.2f,%.2f,%.2f,%u",
+        (unsigned long)s.tsEst, (unsigned)s.lado, (s.tipo == 0) ? "reta" : "pivo",
+        (unsigned long)s.tsInicio, (unsigned long)s.tsCorte, (unsigned long)s.tsEst,
+        (long)s.ticksCorte1, (long)s.ticksCorte2,
+        (long)s.ticksEst1, (long)s.ticksEst2,
+        s.yawCorte_x10 / 10.0f, s.yawEst_x10 / 10.0f, s.inercia_x10 / 10.0f,
+        s.vbat_x100 / 100.0f, (unsigned)s.status);
+    if (k < 0) return 0;
+    return (size_t)k;   // k >= outLen => truncado
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -165,7 +220,90 @@ public:
         _head = 0;
         _overflow = false;
         _lastSample = 0;
+        _segAtivo = false;
+        _segCount = 0;
+        _segHead = 0;
+        _segOverflow = false;
+        _segAtivo = false;
+        _resumoPublicado = false;
+        memset(&_segPend, 0, sizeof(_segPend));
     }
+
+    // Inicia o resumo de um segmento. Chamado no início de cada reta/pivô.
+    void iniciarSegmento(uint32_t now, uint8_t lado, uint8_t tipo) {
+        _segPend = RecSegmento{};
+        _segPend.tsInicio = now;
+        _segPend.lado = lado;
+        _segPend.tipo = tipo;
+        _segPend.status = 1;   // provisório; finalizarSegmento() substitui
+        _segPend.corteRegistrado = false;
+        _segPend.vbat_x100 = -100;
+        _segAtivo = true;
+        _resumoPublicado = false;
+    }
+
+    // Registra o instante e os ticks exatos do corte, antes da inércia.
+    void registrarCorte(uint32_t now, int32_t ticks1, int32_t ticks2, float yawReal) {
+        if (!_segAtivo || _segPend.corteRegistrado) return;
+        _segPend.tsCorte = now;
+        _segPend.ticksCorte1 = ticks1;
+        _segPend.ticksCorte2 = ticks2;
+        _segPend.yawCorte_x10 = (int16_t)lroundf(yawReal * 10.0f);
+        _segPend.corteRegistrado = true;
+    }
+
+    // Fecha o resumo com os ticks estabilizados, o rumo real final, a bateria
+    // e o status (0 = concluído, 1 = interrompido).
+    void finalizarSegmento(uint32_t now, int32_t ticks1, int32_t ticks2,
+                           float yawReal, float vbat, uint8_t status) {
+        if (!_segAtivo) return;
+        if (!_segPend.corteRegistrado) {
+            // Parada antecipada sem corte registrado: usa o instante atual
+            // como corte, para o resumo não ficar incompleto.
+            _segPend.tsCorte = now;
+            _segPend.ticksCorte1 = ticks1;
+            _segPend.ticksCorte2 = ticks2;
+            _segPend.yawCorte_x10 = (int16_t)lroundf(yawReal * 10.0f);
+            _segPend.corteRegistrado = true;
+        }
+        _segPend.tsEst = now;
+        _segPend.ticksEst1 = ticks1;
+        _segPend.ticksEst2 = ticks2;
+        _segPend.yawEst_x10 = (int16_t)lroundf(yawReal * 10.0f);
+        _segPend.inercia_x10 = (int16_t)lroundf((yawReal - _segPend.yawCorte_x10 / 10.0f) * 10.0f);
+        _segPend.vbat_x100 = (int16_t)lroundf(vbat * 100.0f);
+        _segPend.status = status;
+        _resumoPublicado = true;
+
+        _seg[_segHead] = _segPend;
+        _segHead = (uint8_t)((_segHead + 1) % REC_SEG_MAX);
+        if (_segCount < REC_SEG_MAX) _segCount++;
+        else _segOverflow = true;
+        _segAtivo = false;
+    }
+
+    uint16_t resumoCount() const { return _segCount; }
+    bool     resumoOverflow() const { return _segOverflow; }
+
+    // Último resumo finalizado, ou nullptr se ainda não foi publicado.
+    // Usado pela telemetria remota; o dump continua enviando todo o ring.
+    const RecSegmento* ultimoResumo() const {
+        if (!_resumoPublicado || _segCount == 0) return nullptr;
+        uint8_t idx = (uint8_t)((_segHead - 1 + REC_SEG_MAX) % REC_SEG_MAX);
+        return &_seg[idx];
+    }
+
+    // Serializa uma linha "SEG,..." no buffer fornecido. Retorna o tamanho;
+    // >= outLen indica truncamento. Retorna 0 se a posição não existir.
+    size_t dumpResumoLinha(uint16_t pos, char* out, size_t outLen) {
+        if (outLen < 2 || pos >= _segCount) return 0;
+        uint16_t idx;
+        if (_segOverflow) idx = (uint16_t)((_segHead + pos) % REC_SEG_MAX);
+        else idx = pos;
+        return formatarResumo(_seg[idx], out, outLen);
+    }
+
+    // Funcao de cessao chamada entre lotes do dump por Serial. O chamador
 
     // Reinicia a gravação a partir de "agora" (evita gravar a pausa pós-teste)
     void restart(uint32_t now) {
@@ -215,6 +353,18 @@ public:
             Serial.println(s.rpmAlvo / 10.0f, 1);
             if (_yieldFn && ((i + 1) % REC_DUMP_YIELD_A_CADA == 0)) _yieldFn();
         }
+        if (_segCount > 0) {
+            Serial.println();
+            Serial.println(F("[SEG] Resumos de segmento (Etapa 3)"));
+            Serial.println(REC_SEG_CSV_HEADER);
+            uint16_t n = _segCount;
+            for (uint16_t i = 0; i < n; i++) {
+                uint16_t idx = (_segOverflow ? (uint16_t)((_segHead + i) % REC_SEG_MAX) : i);
+                char linha[224];
+                size_t k = formatarResumo(_seg[idx], linha, sizeof(linha));
+                if (k) Serial.println(linha);
+            }
+        }
         Serial.println(F("[REC] Dump concluido."));
         return n;
     }
@@ -262,6 +412,16 @@ private:
     uint32_t  _lastSample = 0;
     bool      _recording = true;
     YieldFn   _yieldFn = nullptr;
+
+    // Resumos por segmento (Etapa 3)
+    RecSegmento _segPend;
+    RecSegmento _seg[REC_SEG_MAX];
+    uint8_t     _segHead = 0;
+    uint8_t     _segCount = 0;
+    bool        _segOverflow = false;
+    bool        _segAtivo = false;
+    bool        _resumoPublicado = false;
+
 };
 
 #endif // TELEMETRY_RECORDER_H

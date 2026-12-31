@@ -103,11 +103,22 @@
 
 // Ganho de sincronismo cruzado entre rodas (Cross-Coupling Synchronization)
 #define K_SYNC             0.15f   // Aumentado para 0.15 para reforçar o acoplamento contra a assimetria mecânica entre as rodas
+// Item 5 da analise de 30/12/2026: trim fixo do RPM alvo das rodas na reta.
+// Nos quadrados de 30/12/2026 a roda esquerda (M1) terminou sistematicamente
+// atras da direita (ticks M1-M2 entre -36 e -179). +1% no alvo de M1 como
+// ponto de partida; calibrar em reta longa no chao e ajustar os fatores.
+#define TRIM_RODA_M1       1.010f
+#define TRIM_RODA_M2       1.000f
 
 // ==========================================
 // 4.1 FUSÃO SENSORIAL E CONTROLE ANGULAR COM IMU (BMI160)
 // ==========================================
-#define IMU_KP_YAW_RETA    2.0f     // Reforçado de 1.2 para 2.0 para eliminar desvios angulares em retas com perturbação no solo
+#define IMU_KP_YAW_RETA    4.0f     // Reforçado de 1.2 -> 2.0 -> 4.0 (item 2 da analise de 30/12/2026)
+// Termo integral curto do erro de rumo na reta (us / (grau*s)). Contem desvios
+// persistentes (assimetria de rodas / escorregão) que o proporcional sozinho
+// nao rejeita. A contribuicao e' limitada a IMU_INT_CLAMP_US para nao saturar.
+#define IMU_KI_YAW_RETA    0.5f
+#define IMU_INT_CLAMP_US   20.0f
 // Clampe da correção de sincronismo cruzado (µs) aplicada ao PWM de cada motor.
 // Valor original era literal no loop; virou macro para ficar visível/configurável.
 #define SYNC_CLAMP_US      50.0f
@@ -123,6 +134,12 @@
 #define QUADRADO_LADOS     4
 #define LADO_QUADRADO_MM   500.0f   // Comprimento de cada lado em mm (50 cm)
 #define ANGULO_CURVA_GRAUS 90.0f    // Ângulo de cada curva em graus
+// Fecha o rumo no ultimo pivo do quadrado: em vez de mirar +90 fixo, mira o
+// quanto falta para 360 graus a partir do rumo real (yawAbs + inercia total).
+// Corrige o erro acumulado das retas sem alterar os 3 primeiros lados.
+//   0 = comportamento antigo (4o pivo sempre em ANGULO_CURVA_GRAUS)
+//   1 = 4o pivo fecha 360 graus
+#define FECHAR_RUMO_ULTIMO_PIVO 1
 // Antecipação do corte do pivô (graus): corta o giro ANTES do alvo para
 // acomodar o giro residual — o robô continua girando depois do corte.
 //
@@ -147,9 +164,11 @@
 #define PIVO_ANTECIPACAO_GRAUS 5.7f  // Ajustado em 27/12/2026 (3.7 -> 5.7) para compensar ~5-7 deg de inercia/overshoot
 
 // Fusao sensorial (filtro complementar 1D em robo_matematica.h):
-//   0 = modo sombra (default): usa g_yawAbs no mapa/telemetria e envia g_yawFundido em paralelo
-//   1 = ativo: usa g_yawFundido como rumo global de referencia (yawAbs / yawReal / diverg)
-#define FUSAO_SENSORIAL_ATIVA  0
+//   0 = modo sombra: usa g_yawAbs no mapa/telemetria e envia g_yawFundido em paralelo
+//   1 = ativo: usa g_yawFundido como rumo global de referencia (yawAbs / yawReal)
+//       e realimenta o erro de rumo da reta com o rumo fundido (item 3 da
+//       analise de 30/12/2026)
+#define FUSAO_SENSORIAL_ATIVA  1
 
 // Compensacao dinamica de tensao da bateria no feedforward do PID:
 //   0 = desligado (default)
@@ -182,7 +201,10 @@
 // a inercia medida no solo era ~8,5 graus (giro real ~94 graus); a 20 RPM a
 // inercia caiu para ~6,7 graus (giro real ~92 graus).
 // Antecipar mais piora (6,8° -> inercia 9° -> real 93°); a alavanca e' velocidade.
-#define VELOCIDADE_GIRO_RPM     20.0f
+// Item 4 da analise de 30/12/2026: reduzida de 20 para 18 RPM para diminuir a
+// inercia/residuo do pivo (5-6 graus) e melhorar a repetibilidade. Recalibrar
+// PIVO_ANTECIPACAO_GRAUS no chao apos validar em bancada.
+#define VELOCIDADE_GIRO_RPM     18.0f
 // Piso da rampa do pivô, separado da reta para nao alterar o comportamento
 // validado das retas. Com GIRO=20 e MIN=20 a rampa final ficou plana (sem
 // desaceleracao antes do corte), deixando 6,7° de inercia. Com MIN=12 a rampa
@@ -233,7 +255,10 @@
 // gera "Peer channel is not equal to the home channel, send fail!".
 // MAC do gateway (preencher apos gravar gateway_espnow.ino e ler o MAC
 // impresso no Serial). Broadcast = envia para qualquer gateway no canal.
-#define ESPNOW_GATEWAY_MAC      {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF}
+// Item 7 da analise de 30/12/2026: gateway da COM5 em unicast (com ACK),
+// elevando a taxa de telemetria de ~14,4 Hz para perto do alvo de 20 Hz.
+// Se o gateway for regravado/outro ESP32, atualizar o MAC aqui.
+#define ESPNOW_GATEWAY_MAC      {0x3C, 0x71, 0xBF, 0x9D, 0x54, 0x68}
 // (Removido em 23/11/2026: ESPNOW_LINK_TIMEOUT_MS existia sem nenhum consumidor,
 // enquanto o comentario prometia um watchdog de enlace que nunca foi
 // implementado. O enlace e' tratado por falha de envio em EspNowLink::onSent.)

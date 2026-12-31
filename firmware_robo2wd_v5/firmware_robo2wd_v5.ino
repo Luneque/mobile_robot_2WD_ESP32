@@ -9,6 +9,7 @@
 #include "wifi_telemetry.h"
 #include "telemetry_recorder.h"
 #include "espnow_link.h"
+#include "fila_comandos.h"
 #include "battery_monitor.h"
 #include "secrets.h"
 
@@ -41,6 +42,10 @@ EspNowLink espnow;
 bool g_espnowOk = false;
 uint32_t g_lastEspnowTelem = 0;
 
+// Fila unica de comandos remotos (WebSocket e ESP-NOW). Preenchida pelos
+// callbacks; consumida somente pelo loop(). STOP tem flag dedicada.
+FilaComandos filaComandos;
+
 // Gravador de telemetria em RAM (para testes sem cabo serial, ex.: robô no solo)
 TelemetryRecorder recorder;
 
@@ -53,28 +58,104 @@ uint32_t g_vbatUltimoAviso = 0;
 // 23/11/2026 a telemetria enviava sempre o valor fixo de cruzeiro/giro.
 float g_rpmAlvo = 0.0f;
 
-// Dump incremental via WebSocket / ESP-NOW (robô sem cabo)
+// Dump incremental via WebSocket / ESP-NOW (robô sem cabo).
+// O loop apenas FORMATA e ENFILEIRA uma linha por vez; quem transmite e' a
+// tarefa de rede (wifi_telemetry.h), dona exclusiva do WebSocket e do
+// ESP-NOW. A fila tem profundidade pequena: se estiver cheia, o loop tenta a
+// MESMA linha no ciclo seguinte, sem esperar e sem perder amostras.
 static bool     _dumpParaWs = false;
 static bool     _dumpParaEspNow = false;
-static bool     _dumpCanalEspNow = false;
 static uint16_t _dumpIdx = 0;
 static uint16_t _dumpTotal = 0;
+static uint16_t _dumpResumoTotal = 0;
+static uint8_t  _dumpFase = 0;       // 0 amostras, 1 resumos, 2 marcador final
+static uint16_t _dumpAux = 0;        // posicao dentro da fase 1
 static uint32_t _dumpUltimoEnvio = 0;
-static char     _dumpLinha[DUMP_LINE_MAX];
 static bool     _dumpTruncadoAvisado = false;
 #define DUMP_WS_INTERVAL_MS 50
 #define DUMP_WS_POR_LOTE    10
-// ESP-NOW: lote menor e intervalo maior (rajadas descartam pacotes no gateway)
+// Intervalo por linha: mesma taxa de antes (10 linhas a cada 50 ms), mas em
+// fluxo continuo para nao encher a fila de uma vez.
+#define DUMP_WS_INTERVALO_LINHA_MS (DUMP_WS_INTERVAL_MS / DUMP_WS_POR_LOTE)
+// ESP-NOW: intervalo maior (rajadas descartam pacotes no gateway)
 #define DUMP_ESPNOW_INTERVAL_MS 100
-#define DUMP_ESPNOW_POR_LOTE    1
 
 // Detecta linha de dump truncada: dumpSample() devolve um valor >= do tamanho
 // do buffer quando o snprintf nao coube. Avisa uma unica vez por dump.
 static void avisarTruncamentoDump(size_t len) {
-    if (len >= sizeof(_dumpLinha) && !_dumpTruncadoAvisado) {
+    if (len >= DUMP_LINE_MAX && !_dumpTruncadoAvisado) {
         _dumpTruncadoAvisado = true;
         Serial.println(F("[REC] AVISO: linha de dump truncada (buffer menor que a linha)."));
     }
+}
+
+// Ha dump remoto ativo ou linhas ainda na fila da tarefa de rede?
+// Enquanto verdadeiro, comandos que reiniciam a trajetoria (e limpam o
+// gravador) sao recusados, para nao corromper o despejo em andamento.
+static bool dumpOcupado() {
+    return _dumpParaWs || _dumpParaEspNow || wirelessTelem.dumpPendente();
+}
+
+// Avanca o dump remoto um passo, sem bloquear: formata no maximo uma linha e
+// tenta enfileira-la. Se a fila estiver cheia, mantem o indice para tentar de
+// novo no proximo ciclo. O envio efetivo e' feito pela tarefa de rede.
+static void processarDumpRemoto(uint32_t now) {
+    if (!_dumpParaWs && !_dumpParaEspNow) return;
+
+    const bool viaEspNow = _dumpParaEspNow;
+    const uint32_t intervalo = viaEspNow ? DUMP_ESPNOW_INTERVAL_MS
+                                         : DUMP_WS_INTERVALO_LINHA_MS;
+    if (now - _dumpUltimoEnvio < intervalo) return;
+
+    const uint8_t canal = viaEspNow ? CANAL_ESPNOW : CANAL_WS;
+    bool enfileirou = false;
+    // Buffer local na pilha do loop: evita mais 160 B estaticos na DRAM (o
+    // firmware opera no limite da .dram0.bss). Formata uma linha por ciclo.
+    char linhaDump[DUMP_LINE_MAX];
+
+    if (_dumpFase == 0) {
+        if (_dumpIdx < _dumpTotal) {
+            avisarTruncamentoDump(
+                recorder.dumpSample(_dumpIdx, linhaDump, sizeof(linhaDump)));
+            enfileirou = wirelessTelem.enfileirarDumpLinha(linhaDump, canal);
+            if (enfileirou) _dumpIdx++;
+        } else if (_dumpResumoTotal > 0) {
+            _dumpFase = 1;
+            _dumpAux = 0;
+            return;   // proxima linha sai no intervalo seguinte
+        } else {
+            _dumpFase = 2;
+            return;
+        }
+    } else if (_dumpFase == 1) {
+        if (_dumpAux >= (uint16_t)(2 + _dumpResumoTotal)) {
+            _dumpFase = 2;
+            return;
+        }
+        const char* linha = nullptr;
+        if (_dumpAux == 0) {
+            linha = "[SEG] Resumos de segmento (Etapa 3)";
+        } else if (_dumpAux == 1) {
+            linha = REC_SEG_CSV_HEADER;
+        } else {
+            size_t k = recorder.dumpResumoLinha(
+                (uint16_t)(_dumpAux - 2), linhaDump, sizeof(linhaDump));
+            if (k > 0) linha = linhaDump;
+        }
+        // Se a linha nao pode ser formatada (indice fora), apenas avanca.
+        enfileirou = (linha == nullptr) ||
+                     wirelessTelem.enfileirarDumpLinha(linha, canal);
+        if (enfileirou) _dumpAux++;
+    } else {
+        enfileirou = wirelessTelem.enfileirarDumpLinha("[REC] Dump concluido.", canal);
+        if (enfileirou) {
+            _dumpParaWs = false;
+            _dumpParaEspNow = false;
+            Serial.println(F("[REC] Dump remoto enfileirado para envio."));
+        }
+    }
+
+    if (enfileirou) _dumpUltimoEnvio = now;
 }
 
 // Cessao usada pelo despejo do gravador: alimenta o Task Watchdog e cede o
@@ -142,6 +223,8 @@ float g_anguloTotalGraus = 0.0f;
 // POSITIVO = rotacao ANTI-HORARIA. O mapa do dashboard renderiza -yaw.
 int g_sentidoGiro = 1; // +1 = anti-horario (yaw positivo)
 float g_yawStartSeg = 0.0f; // Ângulo de yaw exato no instante em que o movimento inicia
+float g_yawIntegralReta = 0.0f; // integral curta do erro de rumo na reta (graus*s)
+float g_yawStartGlobal = 0.0f;  // rumo global no inicio da reta (para erro via fusao)
 float g_yawAbs = 0.0f;      // Rumo GLOBAL (graus, anti-horario = positivo) acumulado entre segmentos
 float g_yawPrevAmostra = 0.0f; // Yaw relativo da amostra anterior (para integrar o delta)
 // Rumo global por ODOMETRIA (ticks com sinal): fonte independente da IMU, usada para
@@ -249,11 +332,13 @@ void iniciarMovimentoReta(float distanciaMm, int sentido = 1) {
     pid2.reset();
     imu.resetYaw(); // Zera a orientação de referência para a reta
     g_yawStartSeg = 0.0f;
+    g_yawStartGlobal = yawGlobalAtivo(); // referencia global da reta (imutavel durante o segmento)
     g_yawPrevAmostra = 0.0f; // o rumo global (g_yawAbs) é acumulado entre segmentos
     g_odomLastT1 = encoders.getTicksM1(); // re-sincroniza a odometria com o reset
     g_odomLastT2 = encoders.getTicksM2();
     g_inerciaImu = 0.0f;   // a inercia e' de cada segmento
     g_inerciaOdom = 0.0f;
+    g_yawIntegralReta = 0.0f;
     g_desbalStartTime = 0;
     subEstado = SUB_EM_MOVIMENTO;
     iniciarRegistroSegundo(g_ladoAtual, 0);
@@ -271,11 +356,13 @@ void iniciarMovimentoCurva(float anguloGraus, int sentido) {
     pid2.reset();
     imu.resetYaw(); // Zera o acumulador de yaw
     g_yawStartSeg = imu.getYawAngleDeg(); // Captura o valor exato no instante zero
+    g_yawStartGlobal = yawGlobalAtivo();
     g_yawPrevAmostra = 0.0f;
     g_odomLastT1 = encoders.getTicksM1(); // re-sincroniza a odometria com o reset
     g_odomLastT2 = encoders.getTicksM2();
     g_inerciaImu = 0.0f;   // a inercia e' de cada segmento
     g_inerciaOdom = 0.0f;
+    g_yawIntegralReta = 0.0f;
     g_desbalStartTime = 0;
     subEstado = SUB_EM_MOVIMENTO;
     iniciarRegistroSegundo(g_ladoAtual, 1);
@@ -324,6 +411,8 @@ void reancorarTrajetoria() {
     g_yawOdom = 0.0f;
     g_yawFundido = 0.0f;
     g_inerciaTotal = 0.0f;
+    g_yawStartGlobal = 0.0f;
+    g_yawIntegralReta = 0.0f;
     g_odomSoma = 0;
     g_odomCiclos = 0;
     g_ladoAtual = 1;
@@ -417,6 +506,11 @@ void processarControleMovimento(uint32_t now) {
     float yawAtual = imu.getYawAngleDeg();         // valor bruto com sinal
     float deltaYaw = yawAtual - g_yawStartSeg;      // ângulo EFETIVAMENTE girado desde o início deste segmento
     float yawError = deltaYaw;                      // erro relativo ao início do segmento
+    // Item 3: com a fusao ativa, o erro de rumo da reta usa o rumo fundido
+    // (IMU + odometria) desde o inicio do segmento, em vez do yaw local puro.
+    if (FUSAO_SENSORIAL_ATIVA && imu.isInitialized() && g_emLinhaReta) {
+        yawError = normalizarAngulo180(yawGlobalAtivo() - g_yawStartGlobal);
+    }
     float yawAbs   = fabsf(deltaYaw);               // magnitude real da rotação executada
 
     // 1. Critério de Parada (robo_matematica.h)
@@ -498,8 +592,8 @@ void processarControleMovimento(uint32_t now) {
 
     if (g_emLinhaReta) {
         float rpmTrapezio = calcularRPMTrapezoidalReta(avgTicks, g_targetTicks);
-        targetRpmM1 = g_sentidoReta * rpmTrapezio;
-        targetRpmM2 = g_sentidoReta * rpmTrapezio;
+        targetRpmM1 = aplicarTrimRpm(g_sentidoReta * rpmTrapezio, TRIM_RODA_M1);
+        targetRpmM2 = aplicarTrimRpm(g_sentidoReta * rpmTrapezio, TRIM_RODA_M2);
 
         float out1 = pid1.compute(targetRpmM1, rpm1, dt, fatorVbat);
         float out2 = pid2.compute(targetRpmM2, rpm2, dt, fatorVbat);
@@ -511,7 +605,14 @@ void processarControleMovimento(uint32_t now) {
         // Se a IMU estiver ativa, adiciona compensação de guinada (Yaw) para travar o rumo reto
         // Revertido para += em 28/12/2026: com -= as 4 retas desviaram +38 a +51 deg na IMU.
         if (imu.isInitialized()) {
-            sync_corr += yawError * IMU_KP_YAW_RETA;
+            float corrImu = yawError * IMU_KP_YAW_RETA;
+            if (IMU_KI_YAW_RETA > 0.0f) {
+                // Item 2: termo integral curto com saturacao, zerado a cada reta.
+                float maxInt = IMU_INT_CLAMP_US / IMU_KI_YAW_RETA;
+                g_yawIntegralReta = atualizarIntegralYaw(g_yawIntegralReta, yawError, dt, maxInt);
+                corrImu += g_yawIntegralReta * IMU_KI_YAW_RETA;
+            }
+            sync_corr += corrImu;
         }
 
         if (sync_corr > SYNC_CLAMP_US) sync_corr = SYNC_CLAMP_US;
@@ -748,23 +849,46 @@ void enviarTelemEspNow() {
     else if (estadoAtual == ESTADO_FALHA_HARDWARE) estadoStr = "FALHA";
     else if (estadoAtual == ESTADO_ARMANDO_ESC) estadoStr = "ARMANDO";
 
-    // JSON da telemetria ESP-NOW (~210 bytes no pior caso)
+    // JSON da telemetria ESP-NOW. O limite do ESP-NOW e' 250 bytes e
+    // EspNowLink::sendTelemetry nunca trunca (JSON cortado virava lixo no
+    // gateway). O formato completo (com yawReal e vbat) cabe em ~235 bytes
+    // no uso normal; se algum dia passar de 249, monta o formato reduzido
+    // (todos os campos do CSV do gateway, ~236 bytes mesmo no pior caso).
+    float yawGlobal  = yawGlobalAtivo();
+    float divergencia = yawGlobal - g_yawOdom;
+    float yawReal    = yawGlobal + g_inerciaTotal;
+    float rpmAlvo    = emMovimento ? g_rpmAlvo : 0.0f;
+    const int LIMITE = ESPNOW_MAX_PAYLOAD - 1;
+
     char buf[300];
     int n = snprintf(buf, sizeof(buf),
         "{\"ts\":%lu,\"st\":\"%s\",\"sd\":%d,\"of\":%d,\"yaw\":%.2f,\"yawAbs\":%.2f,"
-        "\"yawOdom\":%.2f,\"yawFundido\":%.2f,\"diverg\":%.2f,\"gyroBias\":%.3f,"
-        "\"yawReal\":%.2f,\"inercia\":%.2f,\"inerciaOdom\":%.2f,"
+        "\"yawOdom\":%.2f,\"diverg\":%.2f,\"gyroBias\":%.3f,\"yawReal\":%.2f,"
         "\"r1\":%.1f,\"r2\":%.1f,\"t1\":%ld,\"t2\":%ld,\"tg\":%ld,"
-        "\"w1\":%u,\"w2\":%u,\"rt\":%.1f,\"vbat\":%.2f,\"vbatNivel\":%u}",
-        (unsigned long)now, estadoStr, g_ladoAtual, QUADRADO_LADOS, yaw, yawGlobalAtivo(),
-        g_yawOdom, g_yawFundido, yawGlobalAtivo() - g_yawOdom, g_gyroBiasDps,
-        yawGlobalAtivo() + g_inerciaTotal, g_inerciaImu, g_inerciaOdom,
+        "\"w1\":%u,\"w2\":%u,\"rt\":%.1f,\"vbat\":%.2f}",
+        (unsigned long)now, estadoStr, g_ladoAtual, QUADRADO_LADOS, yaw, yawGlobal,
+        g_yawOdom, divergencia, g_gyroBiasDps, yawReal,
         rpm1, rpm2, (long)t1, (long)t2, (long)g_targetTicks,
-        (unsigned)g_lastPwm1, (unsigned)g_lastPwm2,
-        emMovimento ? g_rpmAlvo : 0.0f,
-        g_vbat, (unsigned)g_vbatNivel);
+        (unsigned)g_lastPwm1, (unsigned)g_lastPwm2, rpmAlvo, g_vbat);
 
-    if (n > 0 && n < (int)sizeof(buf)) espnow.sendTelemetry(buf);
+    if (n > 0 && n > LIMITE) {
+        n = snprintf(buf, sizeof(buf),
+            "{\"ts\":%lu,\"st\":\"%s\",\"sd\":%d,\"of\":%d,\"yaw\":%.2f,\"yawAbs\":%.2f,"
+            "\"yawOdom\":%.2f,\"diverg\":%.2f,\"gyroBias\":%.3f,"
+            "\"r1\":%.1f,\"r2\":%.1f,\"t1\":%ld,\"t2\":%ld,\"tg\":%ld,"
+            "\"w1\":%u,\"w2\":%u,\"rt\":%.1f}",
+            (unsigned long)now, estadoStr, g_ladoAtual, QUADRADO_LADOS, yaw, yawGlobal,
+            g_yawOdom, divergencia, g_gyroBiasDps,
+            rpm1, rpm2, (long)t1, (long)t2, (long)g_targetTicks,
+            (unsigned)g_lastPwm1, (unsigned)g_lastPwm2, rpmAlvo);
+    }
+
+    if (n > 0 && n <= LIMITE) espnow.sendTelemetry(buf);
+}
+
+// Hook de dump por ESP-NOW: chamado pela tarefa de rede (nunca pelo loop).
+void enviarDumpEspNow(const char* linha) {
+    if (g_espnowOk && linha) espnow.sendTelemetry(linha);
 }
 
 // =========================================================================
@@ -871,11 +995,14 @@ void setup() {
     }
 
     // 3. Inicialização do Wi-Fi e WebSocket (NÃO bloqueia o boot em caso de falha)
+    // Fila de comandos e hooks sao ligados ANTES de begin(): a tarefa de rede
+    // sobe dentro de begin() e ja pode receber comandos/dump.
+    wirelessTelem.setFilaComandos(&filaComandos);
+    wirelessTelem.setHookEspNow(enviarTelemEspNow);
+    wirelessTelem.setHookDumpEspNow(enviarDumpEspNow);
     Serial.println("[WIFI] Conectando a rede Wi-Fi...");
     g_wifiOk = wirelessTelem.begin();
     if (g_wifiOk) {
-        // Telemetria ESP-NOW passa a ser emitida pela tarefa de rede.
-        wirelessTelem.setHookEspNow(enviarTelemEspNow);
         Serial.printf("[OK] Wi-Fi conectado! IP: %s | Dashboard: http://robo.local/\n", wirelessTelem.getIP().c_str());
     } else {
         Serial.println(F("[AVISO] Wi-Fi nao conectou. Operando sem telemetria sem fio."));
@@ -957,6 +1084,7 @@ void setup() {
     // 7. Enlace ESP-NOW: o init e o registro do peer são feitos DEPOIS da
     //    conexão Wi-Fi, porque o peer precisa nascer com o canal atual da
     //    interface (registrá-lo antes usa um canal que o connect sobrescreve).
+    espnow.setFilaComandos(&filaComandos);
     g_espnowOk = espnow.begin();
     if (g_espnowOk) {
         espnow.fixChannel();
@@ -1029,119 +1157,75 @@ void loop() {
         marcarSecao(4, _tSec);       // seção 4: monitor de bateria
     }
 
-    // Comando de dump do gravador via Serial ('d') ou WebSocket ("dump")
+    // Comando de dump do gravador via Serial ('d'): dump completo pelo Serial,
+    // bloqueante por lotes com cessao (uso com cabo). O dump remoto e' feito
+    // sem bloquear: o loop so enfileira linhas para a tarefa de rede.
     if (Serial.available()) {
         char c = Serial.read();
         if (c == 'd' || c == 'D') {
-            _dumpParaWs = false;
-            _dumpTruncadoAvisado = false;
-            recorder.dump();
+            if (dumpOcupado()) {
+                Serial.println(F("[REC] Dump remoto em andamento; aguarde terminar."));
+            } else {
+                _dumpTruncadoAvisado = false;
+                recorder.dump();
+            }
         }
     }
 
-    // Envio incremental do dump via WebSocket (não bloqueia o loop)
-    if (_dumpParaWs && _dumpIdx < _dumpTotal) {
-        if (now - _dumpUltimoEnvio >= DUMP_WS_INTERVAL_MS) {
-            _dumpUltimoEnvio = now;
-            uint16_t fim = (uint16_t)min((uint16_t)(_dumpIdx + DUMP_WS_POR_LOTE), _dumpTotal);
-            for (uint16_t i = _dumpIdx; i < fim; i++) {
-                avisarTruncamentoDump(
-                    recorder.dumpSample(i, _dumpLinha, sizeof(_dumpLinha)));
-                wirelessTelem.sendRaw(_dumpLinha);
-            }
-            _dumpIdx = fim;
-        }
-    } else if (_dumpParaWs && _dumpIdx >= _dumpTotal) {
-        _dumpParaWs = false;
-        if (recorder.resumoCount() > 0) {
-            wirelessTelem.sendRaw("[SEG] Resumos de segmento (Etapa 3)");
-            wirelessTelem.sendRaw(REC_SEG_CSV_HEADER);
-            for (uint16_t i = 0; i < recorder.resumoCount(); i++) {
-                char linha[224];
-                size_t k = recorder.dumpResumoLinha(i, linha, sizeof(linha));
-                if (k) wirelessTelem.sendRaw(linha);
-            }
-        }
-        wirelessTelem.sendRaw("[REC] Dump concluido.");
-    }
+    processarDumpRemoto(now);
 
-    // Envio incremental do dump via ESP-NOW (o gateway reencaminha ao PC).
-    // Lote pequeno e intervalo maior: rajadas de ESP-NOW descartam pacotes no
-    // gateway (ele trata o payload como telemetria e imprime, mas o excesso
-    // transborda o buffer de recepção).
-    if (_dumpParaEspNow && _dumpIdx < _dumpTotal) {
-            if (now - _dumpUltimoEnvio >= DUMP_ESPNOW_INTERVAL_MS) {
-                _dumpUltimoEnvio = now;
-                uint16_t fim = (uint16_t)min((uint16_t)(_dumpIdx + DUMP_ESPNOW_POR_LOTE), _dumpTotal);
-                for (uint16_t i = _dumpIdx; i < fim; i++) {
-                    avisarTruncamentoDump(
-                        recorder.dumpSample(i, _dumpLinha, sizeof(_dumpLinha)));
-                    espnow.sendTelemetry(_dumpLinha);
-                }
-                _dumpIdx = fim;
-            }
-        } else if (_dumpParaEspNow && _dumpIdx >= _dumpTotal) {
-            _dumpParaEspNow = false;
-            if (recorder.resumoCount() > 0) {
-                espnow.sendTelemetry("[SEG] Resumos de segmento (Etapa 3)");
-                espnow.sendTelemetry(REC_SEG_CSV_HEADER);
-                for (uint16_t i = 0; i < recorder.resumoCount(); i++) {
-                    char linha[224];
-                    size_t k = recorder.dumpResumoLinha(i, linha, sizeof(linha));
-                    if (k) espnow.sendTelemetry(linha);
-                }
-            }
-            espnow.sendTelemetry("[REC] Dump concluido.");
-        }
-
-    // Tratamento centralizado dos comandos de texto (start/stop/pause/reset/dump).
-    // Um UNICO ponto de consumo de cada flag: se dois blocos chamarem
-    // hasNewCommand()/hasCommand(), o primeiro zera a flag e o segundo nunca vê
-    // o comando. Dispatch central (um switch no topo do loop()).
+    // Tratamento centralizado dos comandos remotos (WebSocket e ESP-NOW).
+    // Os dois canais depositam na MESMA fila (fila_comandos.h); o loop e' o
+    // unico consumidor. STOP tem flag dedicada, e' consumido antes da fila e
+    // limpa o que estava pendente antes dele. Um comando da fila por ciclo.
     String cmdTxt;
     // Parametro do comando (ex.: "vbat 8.22" -> _paramComando = "8.22")
     static char _paramComando[32] = {0};
     bool _comandoVeioPorEspNow = false;
-    if (g_wifiOk && wirelessTelem.hasNewCommand()) {
-        char c = wirelessTelem.getLastCommand();
-        Serial.print(F("[LOOP] comando WS: "));
-        Serial.println(c);
-        _comandoVeioPorEspNow = false;
-        switch (c) {
-            case 's': cmdTxt = "start"; break;
-            case 'x': cmdTxt = "stop";  break;
-            case 'p': cmdTxt = "pause"; break;
-            case 'r': cmdTxt = "reset"; break;
-            case 'd': cmdTxt = "dump";  break;
-            case 't': cmdTxt = "reta";  break;   // 't' de "teste de uma reta"
-            case 'b': cmdTxt = "retare"; break;  // reta diagnostica em ré
-            case 'g': cmdTxt = "pivo";  break;   // 'g' de "giro" (pivo unico)
-            case 'q': cmdTxt = "pivo360"; break; // volta unica de 360 graus para diagnostico
-            case 'w': cmdTxt = "pivo360r"; break; // volta unica de 360 graus horaria
-            case 'v': cmdTxt = "vbat"; strncpy(_paramComando, wirelessTelem.getLastParam(), sizeof(_paramComando) - 1); break;
-            default: break;
-        }
-    }
-    if (g_espnowOk && espnow.hasCommand()) {
-        const char* e = espnow.getLastCommand();
-        Serial.print(F("[LOOP] comando ESP-NOW: "));
-        Serial.println(e);
-        if (cmdTxt.isEmpty()) {
-            cmdTxt = String(e);
-            _comandoVeioPorEspNow = true;
+    if (filaComandos.consumirStop()) {
+        cmdTxt = "stop";
+    } else {
+        ComandoRemoto cmd;
+        if (filaComandos.desenfileirar(cmd)) {
+            Serial.print(F("[LOOP] comando "));
+            Serial.print(cmd.canal == CANAL_ESPNOW ? F("ESP-NOW: ") : F("WS: "));
+            Serial.println(cmd.tipo);
+            _comandoVeioPorEspNow = (cmd.canal == CANAL_ESPNOW);
+            switch (cmd.tipo) {
+                case 's': cmdTxt = "start"; break;
+                case 'x': cmdTxt = "stop";  break;
+                case 'p': cmdTxt = "pause"; break;
+                case 'r': cmdTxt = "reset"; break;
+                case 'd': cmdTxt = "dump";  break;
+                case 't': cmdTxt = "reta";  break;   // 't' de "teste de uma reta"
+                case 'b': cmdTxt = "retare"; break;  // reta diagnostica em ré
+                case 'g': cmdTxt = "pivo";  break;   // 'g' de "giro" (pivo unico)
+                case 'q': cmdTxt = "pivo360"; break; // volta unica de 360 graus para diagnostico
+                case 'w': cmdTxt = "pivo360r"; break; // volta unica de 360 graus horaria
+                case 'v':
+                    cmdTxt = "vbat";
+                    strncpy(_paramComando, cmd.param, sizeof(_paramComando) - 1);
+                    _paramComando[sizeof(_paramComando) - 1] = '\0';
+                    break;
+                default: break;
+            }
         }
     }
 
     if (!cmdTxt.isEmpty()) {
         if (cmdTxt == "start") {
-            if (estadoAtual == ESTADO_AGUARDO_INICIO || estadoAtual == ESTADO_CONCLUIDO) {
+            if (dumpOcupado()) {
+                Serial.println(F("[REC] Dump remoto em andamento; start recusado."));
+            } else if (estadoAtual == ESTADO_AGUARDO_INICIO || estadoAtual == ESTADO_CONCLUIDO) {
                 Serial.println("\n>>> COMANDO RECEBIDO! INICIANDO TRAJETÓRIA DO QUADRADO <<<");
                 reancorarTrajetoria();
             }
         } else if (cmdTxt == "reta" || cmdTxt == "retare") {
             // Diagnostico: uma unica reta, para no fim. Serve para medir no chao
             // o comprimento real do lado e assim separar "IMU errada" de "PPR errado".
-            if (estadoAtual == ESTADO_AGUARDO_INICIO || estadoAtual == ESTADO_CONCLUIDO) {
+            if (dumpOcupado()) {
+                Serial.println(F("[REC] Dump remoto em andamento; reta recusada."));
+            } else if (estadoAtual == ESTADO_AGUARDO_INICIO || estadoAtual == ESTADO_CONCLUIDO) {
                 g_sentidoRetaUnica = (cmdTxt == "retare") ? -1 : 1;
                 Serial.printf("\n>>> MODO RETA UNICA: 500 mm, sentido %s (diagnostico) <<<\n",
                               g_sentidoRetaUnica > 0 ? "frente" : "re");
@@ -1152,7 +1236,9 @@ void loop() {
         } else if (cmdTxt == "pivo" || cmdTxt == "pivo360" || cmdTxt == "pivo360r") {
             // Diagnostico: um unico pivo no lugar, para no fim. Serve para medir
             // no chao o angulo real e assim separar "IMU errada" de "bitola errada".
-            if (estadoAtual == ESTADO_AGUARDO_INICIO || estadoAtual == ESTADO_CONCLUIDO) {
+            if (dumpOcupado()) {
+                Serial.println(F("[REC] Dump remoto em andamento; pivo recusado."));
+            } else if (estadoAtual == ESTADO_AGUARDO_INICIO || estadoAtual == ESTADO_CONCLUIDO) {
                 g_anguloPivoUnico = (cmdTxt == "pivo") ? ANGULO_CURVA_GRAUS : 360.0f;
                 g_sentidoPivoUnico = (cmdTxt == "pivo360r") ? -1 : 1;
                 Serial.printf("\n>>> MODO PIVO UNICO: %.0f graus, sentido %s (diagnostico) <<<\n",
@@ -1185,18 +1271,22 @@ void loop() {
                 Serial.println(F("[BATERIA] Calibragem invalida (use 'vbat <tensao>')."));
             }
         } else if (cmdTxt == "dump") {
-            _dumpIdx = 0;
-            _dumpTotal = recorder.count();
-            _dumpTruncadoAvisado = false;
-            _dumpCanalEspNow = _comandoVeioPorEspNow;
-            if (_dumpCanalEspNow) {
-                _dumpParaWs = false;   // os dois canais dividem o indice do dump
-                _dumpParaEspNow = true;
-                Serial.println(F("[REC] Dump remoto via ESP-NOW solicitado."));
+            if (dumpOcupado()) {
+                Serial.println(F("[REC] Ja existe dump em andamento; dump recusado."));
             } else {
-                _dumpParaEspNow = false;
-                _dumpParaWs = true;
-                Serial.println(F("[REC] Dump remoto via WebSocket solicitado."));
+                _dumpIdx = 0;
+                _dumpTotal = recorder.count();
+                _dumpResumoTotal = recorder.resumoCount();
+                _dumpFase = 0;
+                _dumpAux = 0;
+                _dumpTruncadoAvisado = false;
+                // Os dois canais dividem o estado do dump; o canal de origem
+                // decide para onde as linhas enfileiradas serao enviadas.
+                _dumpParaWs = !_comandoVeioPorEspNow;
+                _dumpParaEspNow = _comandoVeioPorEspNow;
+                Serial.println(_comandoVeioPorEspNow
+                    ? F("[REC] Dump remoto via ESP-NOW solicitado.")
+                    : F("[REC] Dump remoto via WebSocket solicitado."));
             }
         } else if (cmdTxt == "stop" || cmdTxt == "pause") {
             if (estadoAtual == ESTADO_EXECUTANDO_TRAJETORIA) {
@@ -1208,7 +1298,11 @@ void loop() {
                 Serial.println("\n[PARADA REMOTA] Trajetoria interrompida!");
             }
         } else if (cmdTxt == "reset") {
+            if (dumpOcupado()) {
+                Serial.println(F("[REC] Dump remoto em andamento; reset recusado."));
+            } else {
                 reancorarTrajetoria();
+            }
         }
     }
 
@@ -1271,7 +1365,19 @@ void loop() {
                     iniciarMovimentoReta(LADO_QUADRADO_MM,
                                          g_modoRetaUnica ? g_sentidoRetaUnica : 1);
                 } else {
-                    iniciarMovimentoCurva(g_modoPivoUnico ? g_anguloPivoUnico : ANGULO_CURVA_GRAUS,
+                    float anguloPivo = g_modoPivoUnico ? g_anguloPivoUnico : ANGULO_CURVA_GRAUS;
+#if FECHAR_RUMO_ULTIMO_PIVO
+                    // No ultimo pivo do quadrado, fecha a volta em 360 graus a
+                    // partir do rumo real (yawAbs + inercia total), corrigindo o
+                    // erro acumulado nas retas sem tocar nos 3 primeiros lados.
+                    if (!g_modoPivoUnico && g_ladoAtual == QUADRADO_LADOS) {
+                        float yawRealAtual = yawGlobalAtivo() + g_inerciaTotal;
+                        anguloPivo = anguloAlvoFechamento(yawRealAtual);
+                        Serial.printf("\n[V5-FECHAMENTO] Ultimo pivo: yawReal=%.2f deg -> alvo=%.1f deg\n",
+                                      yawRealAtual, anguloPivo);
+                    }
+#endif
+                    iniciarMovimentoCurva(anguloPivo,
                                           g_modoPivoUnico ? g_sentidoPivoUnico : 1);
                 }
                 g_lastLoopTime = now;

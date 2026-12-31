@@ -53,6 +53,28 @@ int main() {
     verificar("sem IMU: 1963 ticks para", atingiuMetaPivo(ALVO_PIVO, 0.0f, ALVO_PIVO, ANGULO_CURVA_GRAUS, false));
     verificar("sem IMU: 1962 ticks nao para", !atingiuMetaPivo(ALVO_PIVO - 1, 0.0f, ALVO_PIVO, ANGULO_CURVA_GRAUS, false));
 
+    std::printf("\n== fechamento do ultimo pivo (alvo 360) ==\n");
+    // Fixture real ESP-NOW 30/12/2026: yawReal antes do 4o pivo ~262,4 deg.
+    verificar("fechamento: yawReal 262.4 -> alvo 97.6", fabsf(anguloAlvoFechamento(262.4f) - 97.6f) < 0.01f);
+    verificar("fechamento: yawReal 263.3 -> alvo 96.7", fabsf(anguloAlvoFechamento(263.3f) - 96.7f) < 0.05f);
+    verificar("fechamento: yawReal 353.0 -> alvo 7.0", fabsf(anguloAlvoFechamento(353.0f) - 7.0f) < 0.01f);
+    verificar("fechamento: yawReal -10 -> alvo 10 (normaliza)", fabsf(anguloAlvoFechamento(-10.0f) - 10.0f) < 0.01f);
+    verificar("fechamento: yawReal 720+200 -> alvo 160 (normaliza)", fabsf(anguloAlvoFechamento(920.0f) - 160.0f) < 0.01f);
+    verificar("fechamento: alvo degenerado limitado a 5 deg", fabsf(anguloAlvoFechamento(359.5f) - 5.0f) < 0.01f);
+    verificar("fechamento: alvo excessivo limitado a 180 deg", fabsf(anguloAlvoFechamento(20.0f) - 180.0f) < 0.01f);
+
+    std::printf("\n== integral de rumo na reta (item 2) ==\n");
+    verificar("integral acumula erro*dt", fabsf(atualizarIntegralYaw(0.0f, 2.0f, 0.5f, 40.0f) - 1.0f) < 0.001f);
+    verificar("integral satura positivo", fabsf(atualizarIntegralYaw(39.0f, 5.0f, 1.0f, 40.0f) - 40.0f) < 0.001f);
+    verificar("integral satura negativo", fabsf(atualizarIntegralYaw(-39.0f, -5.0f, 1.0f, 40.0f) + 40.0f) < 0.001f);
+    verificar("normalizacao 180: 370 -> 10", fabsf(normalizarAngulo180(370.0f) - 10.0f) < 0.01f);
+    verificar("normalizacao 180: -190 -> 170", fabsf(normalizarAngulo180(-190.0f) - 170.0f) < 0.01f);
+
+    std::printf("\n== trim de rodas (item 5) ==\n");
+    verificar("trim M1 +1%: 55 -> 55.55", fabsf(aplicarTrimRpm(55.0f, TRIM_RODA_M1) - 55.55f) < 0.01f);
+    verificar("trim M2 0%: 55 -> 55", fabsf(aplicarTrimRpm(55.0f, TRIM_RODA_M2) - 55.0f) < 0.01f);
+    verificar("trim preserva sentido em re", fabsf(aplicarTrimRpm(-55.0f, TRIM_RODA_M1) + 55.55f) < 0.01f);
+
     std::printf("\n== reta ==\n");
     verificar("reta: 10417 ticks para", atingiuMetaReta(ALVO_RETA, ALVO_RETA));
     verificar("reta: 10416 ticks nao para", !atingiuMetaReta(ALVO_RETA - 1, ALVO_RETA));

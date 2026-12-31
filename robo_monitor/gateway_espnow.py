@@ -3,13 +3,20 @@
 
 Conecta à porta serial do gateway ESP32 (gravado com gateway_espnow.ino) e:
   - encaminha telemetria recebida ("TELEM:{json}") para o stdout e para CSV;
+  - reconhece o dump do gravador remoto ("REC,...", "SEG,..." e marcadores),
+    salvando-o em arquivo separado para replay;
   - aceita comandos do PC e os envia ao robô no formato "CMD:<payload>".
 
 Uso:
     python gateway_espnow.py [--port COM9] [--baud 115200] [--csv saida.csv]
 
 Comandos aceitos no stdin:
-    start | stop | pause | reset | dump   (enviados ao robô via ESP-NOW)
+    start | stop | pause | reset | dump
+    reta | retare | pivo | pivo360 | pivo360r | vbat <tensao>
+    sair
+
+O dump é salvo em "<csv>_dump.txt" (ex.: telemetria_espnow_dump.txt), no mesmo
+formato produzido pelo logger WebSocket, pronto para `robo_ws_logger.py --replay`.
 
 Exemplo:
     python gateway_espnow.py --port COM9 --csv telemetria.csv
@@ -23,7 +30,6 @@ import csv
 import pathlib
 import sys
 import threading
-import time
 
 try:
     import serial
@@ -39,14 +45,35 @@ CABECALHO_CSV = [
     "pwm_esq_us", "pwm_dir_us", "rpm_alvo",
 ]
 
+COMANDOS_SIMPLES = {
+    "start", "stop", "pause", "reset", "dump",
+    "reta", "retare", "pivo", "pivo360", "pivo360r",
+}
+
+
+def eh_linha_de_dump(payload: str) -> bool:
+    """Linhas do dump remoto (não são JSON de telemetria)."""
+    return (
+        payload.startswith("REC,")
+        or payload.startswith("SEG,")
+        or payload.startswith("[SEG]")
+        or payload.startswith("[REC]")
+        or payload.startswith("ts_ms,")
+    )
+
 
 class GatewayPonte:
     def __init__(self, porta: str, baud: int, csv_path: pathlib.Path | None):
         self.porta = porta
         self.baud = baud
         self.csv_path = csv_path
+        self.dump_path = (
+            csv_path.with_name(csv_path.stem + "_dump.txt")
+            if csv_path is not None else None
+        )
         self._csv_file = None
         self._csv_writer = None
+        self._dump_file = None
         self._parar = False
 
     def _abrir_csv(self):
@@ -72,11 +99,26 @@ class GatewayPonte:
         ])
         self._csv_file.flush()
 
+    def _gravar_dump(self, linha: str):
+        if self.dump_path is None:
+            return
+        if self._dump_file is None:
+            self.dump_path.parent.mkdir(parents=True, exist_ok=True)
+            self._dump_file = open(self.dump_path, "w", encoding="utf-8")
+            print(f"[dump] {self.dump_path}")
+        self._dump_file.write(linha + "\n")
+        if linha.startswith("[REC] Dump concluido"):
+            self._dump_file.flush()
+
     def _enviar_comando(self, ser: serial.Serial, cmd: str):
         linha = f"CMD:{cmd}\n".encode()
         ser.write(linha)
         ser.flush()
         print(f"[pc->robo] {cmd}")
+
+    @staticmethod
+    def _comando_valido(cmd: str) -> bool:
+        return cmd in COMANDOS_SIMPLES or cmd.startswith("vbat ")
 
     def _teclado(self, ser_holder: dict):
         """Lê comandos do stdin em thread separada."""
@@ -90,7 +132,7 @@ class GatewayPonte:
             cmd = linha.strip()
             if not cmd:
                 continue
-            if cmd in ("start", "stop", "pause", "reset", "dump"):
+            if self._comando_valido(cmd):
                 ser = ser_holder.get("ser")
                 if ser is not None and ser.is_open:
                     self._enviar_comando(ser, cmd)
@@ -132,6 +174,7 @@ class GatewayPonte:
 
                 if texto.startswith("TELEM:"):
                     payload = texto[len("TELEM:"):]
+                    # Uma única impressão: o processamento não reimprime.
                     print(f"[robo] {payload}")
                     self._processar_telem(payload)
                 elif texto.startswith("MAC:"):
@@ -148,14 +191,17 @@ class GatewayPonte:
             if self._csv_file and not self._csv_file.closed:
                 self._csv_file.flush()
                 self._csv_file.close()
+            if self._dump_file and not self._dump_file.closed:
+                self._dump_file.flush()
+                self._dump_file.close()
         return 0
 
     def _processar_telem(self, payload: str):
         import json
         # O gateway prefixa TODO payload com "TELEM:", inclusive as linhas do
-        # dump do gravador ("REC,..."). Trata os dois formatos.
-        if payload.startswith("REC,"):
-            print(f"  {payload}")
+        # dump do gravador ("REC,...", "SEG,...") e seus marcadores.
+        if eh_linha_de_dump(payload):
+            self._gravar_dump(payload)
             return
         try:
             dados = json.loads(payload)

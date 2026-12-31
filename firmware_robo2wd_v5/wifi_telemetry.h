@@ -39,6 +39,7 @@
 
 #include "secrets.h"   // WIFI_SSID, WIFI_PASSWORD
 #include "chartjs_asset.h"   // Chart.js 4.5.1 gz (servido em /chartjs.min.js)
+#include "fila_comandos.h"   // fila de comandos WS/ESP-NOW (item 9)
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Configurações com valores padrão (podem ser sobreescritas via config.h)
@@ -54,6 +55,24 @@
 #endif
 #ifndef WIFI_CONNECT_TIMEOUT_MS
 #define WIFI_CONNECT_TIMEOUT_MS 10000   // 10 s de timeout na conexão
+#endif
+// Limite de clientes WebSocket simultaneos: cada cliente multiplica o custo
+// do broadcast; excedentes sao recusados no evento de conexao.
+#ifndef MAX_WS_CLIENTS
+#define MAX_WS_CLIENTS          3
+#endif
+// Fila de linhas de dump (REC/SEG/marcadores) enviada da tarefa de rede.
+// Profundidade 2: o loop enfileira uma linha por vez e tenta de novo no
+// ciclo seguinte se a fila estiver cheia (nunca espera). A profundidade
+// pequena e' proposital: cada linha ocupa TELEM_LINHA_MAX bytes de DRAM e
+// o firmware opera com a .dram0.bss no limite.
+#ifndef FILA_DUMP_MAX
+#define FILA_DUMP_MAX           2
+#endif
+// Tamanho maximo de uma linha de dump enfileirada. Cobre o pior caso de REC
+// (~141 B, ver test_recorder) e de SEG (~143 B).
+#ifndef TELEM_LINHA_MAX
+#define TELEM_LINHA_MAX         160
 #endif
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -639,6 +658,15 @@ public:
         WiFi.mode(WIFI_STA);
         WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
 
+        // Tarefa de rede criada ANTES de esperar o Wi-Fi: filas e mutex devem
+        // existir mesmo que a conexao com o AP falhe, para o dump e o ESP-NOW
+        // continuarem funcionando (a tarefa so atende WS/HTTP depois de
+        // _servidoresAtivos = true).
+        _mutexRede = xSemaphoreCreateMutex();
+        _filaTelem = xQueueCreate(8, sizeof(TelemetryPacket));
+        _filaDump = xQueueCreate(FILA_DUMP_MAX, sizeof(LinhaDump));
+        xTaskCreatePinnedToCore(taskTelem, "telem", 4096, this, 1, NULL, 0);
+
         uint32_t t0 = millis();
         while (WiFi.status() != WL_CONNECTED) {
             if (millis() - t0 > WIFI_CONNECT_TIMEOUT_MS) {
@@ -683,12 +711,7 @@ public:
         Serial.print(F("[WS] WebSocket na porta "));
         Serial.println(WIFI_WS_PORT);
 
-        // Tarefa de rede: publica telemetria e atende o socket fora do laço de
-        // controle (ver comentário no topo do arquivo).
-        _mutexRede = xSemaphoreCreateMutex();
-        _filaTelem = xQueueCreate(8, sizeof(TelemetryPacket));
-        xTaskCreatePinnedToCore(taskTelem, "telem", 4096, this, 1, NULL, 0);
-
+        _servidoresAtivos = true;
         return true;
     }
 
@@ -696,7 +719,7 @@ public:
     // handle() — atende eventos WS e requisições HTTP. Chamar da tarefa de rede.
     // -------------------------------------------------------------------------
     void handle() {
-        if (_mutexRede == NULL) return;
+        if (!_servidoresAtivos || _mutexRede == NULL) return;
         if (xSemaphoreTake(_mutexRede, pdMS_TO_TICKS(50)) != pdTRUE) return;
         _ws.loop();
         _http.handleClient();
@@ -710,13 +733,64 @@ public:
     // -------------------------------------------------------------------------
     void agendarTelemetria(const TelemetryPacket& pkt) {
         if (_filaTelem == NULL) return;
-        xQueueSend(_filaTelem, &pkt, 0);
+        if (xQueueSend(_filaTelem, &pkt, 0) != pdTRUE) {
+            _telemDescartadas++;   // fila cheia: rede lenta, amostra perdida
+            return;
+        }
+        UBaseType_t esperando = uxQueueMessagesWaiting(_filaTelem);
+        if (esperando > _filaTelemMax) _filaTelemMax = (uint8_t)esperando;
     }
 
     // Gancho para a telemetria ESP-NOW (implementada no .ino, que conhece os
     // globals de enlace). Executado pela tarefa de rede; o laço não envia nada.
     typedef void (*HookEspNow)();
     void setHookEspNow(HookEspNow fn) { _hookEspNow = fn; }
+
+    // Gancho para linhas de dump enviadas por ESP-NOW (executado pela tarefa
+    // de rede, nunca pelo laço). O destino e' o gateway (espnow.sendTelemetry).
+    typedef void (*HookDumpEspNow)(const char* linha);
+    void setHookDumpEspNow(HookDumpEspNow fn) { _hookDumpEspNow = fn; }
+
+    // Fila de comandos compartilhada com o ESP-NOW (definida no .ino).
+    void setFilaComandos(FilaComandos* f) { _filaCmd = f; }
+
+    // -------------------------------------------------------------------------
+    // Dump remoto: o laço so formata e enfileira; a tarefa de rede transmite.
+    // enfileirarDumpLinha() nunca espera: devolve false se a fila estiver cheia
+    // (o chamador tenta de novo no ciclo seguinte).
+    // -------------------------------------------------------------------------
+    bool enfileirarDumpLinha(const char* linha, uint8_t canal) {
+        if (!linha || _filaDump == NULL) return false;
+        LinhaDump item;
+        item.canal = canal;
+        strncpy(item.texto, linha, TELEM_LINHA_MAX - 1);
+        item.texto[TELEM_LINHA_MAX - 1] = '\0';
+        if (xQueueSend(_filaDump, &item, 0) != pdTRUE) {
+            // Fila cheia (rede lenta): o chamador NAO avanca o indice e tenta
+            // a mesma linha no ciclo seguinte. Conta a recusa como diagnostico.
+            _dumpRecusas++;
+            return false;
+        }
+        portENTER_CRITICAL(&_muxDump);
+        _dumpPendentes++;
+        portEXIT_CRITICAL(&_muxDump);
+        return true;
+    }
+
+    // Ha linhas de dump enfileiradas ou ainda em transmissao?
+    bool dumpPendente() {
+        portENTER_CRITICAL(&_muxDump);
+        bool p = _dumpPendentes > 0;
+        portEXIT_CRITICAL(&_muxDump);
+        return p;
+    }
+
+    // Contadores de diagnostico (item 9) — publicados no Serial a cada 60 s.
+    uint32_t telemetriaDescartadas() const { return _telemDescartadas; }
+    uint32_t jsonTruncados() const { return _jsonTruncados; }
+    uint32_t dumpRecusas() const { return _dumpRecusas; }
+    uint8_t  filaTelemMax() const { return _filaTelemMax; }
+    uint32_t stackMinPalavras() const { return _stackMinPalavras; }
 
     // -------------------------------------------------------------------------
     // sendTelemetry() — serializa TelemetryPacket em JSON e transmite via WS
@@ -786,38 +860,10 @@ public:
         const size_t jsonLen = serializeJson(doc, json, sizeof(json));
         if (jsonLen > 0 && jsonLen < sizeof(json)) {
             _ws.broadcastTXT((uint8_t*)json, jsonLen);
+        } else {
+            _jsonTruncados++;   // pacote descartado (nao cabe nos 512 B)
         }
         xSemaphoreGive(_mutexRede);
-    }
-
-    // -------------------------------------------------------------------------
-    // sendRaw() — envia texto puro via WebSocket (para o dump do gravador)
-    // -------------------------------------------------------------------------
-    void sendRaw(const char* texto) {
-        if (hasClients()) _ws.broadcastTXT(texto);
-    }
-
-    // -------------------------------------------------------------------------
-    // hasNewCommand() — retorna true se chegou novo comando via WS (consome flag)
-    // -------------------------------------------------------------------------
-    bool hasNewCommand() {
-        if (_newCommand) {
-            _newCommand = false;
-            return true;
-        }
-        return false;
-    }
-
-    // -------------------------------------------------------------------------
-    // getLastCommand() — retorna último comando: 's'=start, 'x'=stop, etc.
-    // -------------------------------------------------------------------------
-    char getLastCommand() {
-        return _lastCmd;
-    }
-
-    // Parametro do ultimo comando (ex.: "vbat 8.22" -> "8.22")
-    const char* getLastParam() const {
-        return _lastParam;
     }
 
     // -------------------------------------------------------------------------
@@ -854,101 +900,147 @@ private:
     void tarefaTelem() {
         TelemetryPacket pkt;
         for (;;) {
-            if (xQueueReceive(_filaTelem, &pkt, pdMS_TO_TICKS(20)) == pdTRUE) {
+            // Com dump pendente nao espera: drena a fila de dump primeiro.
+            TickType_t espera = dumpPendente() ? 0 : pdMS_TO_TICKS(20);
+            if (xQueueReceive(_filaTelem, &pkt, espera) == pdTRUE) {
                 sendTelemetry(pkt);
             }
+            drenarDump();
             handle();
             if (_hookEspNow) _hookEspNow();
+            // Pico de pilha desta tarefa (em palavras de 32 bits).
+            uint32_t hw = (uint32_t)uxTaskGetStackHighWaterMark(NULL);
+            if (hw < _stackMinPalavras) _stackMinPalavras = hw;
+            relatorioPeriodico();
         }
     }
+
+    // Envia as linhas de dump enfileiradas pelo laco. Unico ponto que chama
+    // broadcastTXT para texto puro e o hook ESP-NOW de dump: a tarefa de rede
+    // e' a dona exclusiva do WebSocket.
+    void drenarDump() {
+        LinhaDump item;
+        while (_filaDump && xQueueReceive(_filaDump, &item, 0) == pdTRUE) {
+            if (item.canal == CANAL_ESPNOW) {
+                if (_hookDumpEspNow) _hookDumpEspNow(item.texto);
+            } else {
+                enviarTextoWs(item.texto);
+            }
+            portENTER_CRITICAL(&_muxDump);
+            if (_dumpPendentes > 0) _dumpPendentes--;
+            portEXIT_CRITICAL(&_muxDump);
+        }
+    }
+
+    // Texto puro via WebSocket. Chamado apenas pela tarefa de rede.
+    void enviarTextoWs(const char* texto) {
+        if (_mutexRede == NULL || !texto) return;
+        if (xSemaphoreTake(_mutexRede, portMAX_DELAY) != pdTRUE) return;
+        if (_clientCount > 0) _ws.broadcastTXT(texto);
+        xSemaphoreGive(_mutexRede);
+    }
+
+    // Relatorio periodico de saude da rede (60 s): descartes, truncamentos,
+    // pico da fila e pico de pilha da tarefa.
+    void relatorioPeriodico() {
+        uint32_t agora = millis();
+        if (_relatorioInicio == 0) { _relatorioInicio = agora; return; }
+        if (agora - _relatorioInicio < 60000) return;
+        _relatorioInicio = agora;
+        Serial.printf("[NET] telem descartadas=%lu | json truncados=%lu | dump recusas=%lu | fila telem max=%u | clientes=%u | ws recusados=%lu | stack min=%lu palavras\n",
+                      (unsigned long)_telemDescartadas, (unsigned long)_jsonTruncados,
+                      (unsigned long)_dumpRecusas, (unsigned)_filaTelemMax,
+                      (unsigned)_clientCount, (unsigned long)_clientesRecusados,
+                      (unsigned long)_stackMinPalavras);
+    }
+
+    // Item da fila de dump: linha + canal de origem (WS ou ESP-NOW).
+    struct LinhaDump {
+        char    texto[TELEM_LINHA_MAX];
+        uint8_t canal;
+    };
 
     WebServer         _http{WIFI_HTTP_PORT};
     WebSocketsServer  _ws{WIFI_WS_PORT};
 
     SemaphoreHandle_t _mutexRede = NULL;   // serializa o acesso a _ws/_http
     QueueHandle_t     _filaTelem = NULL;   // pacotes a publicar
-    HookEspNow        _hookEspNow = NULL;   // envio ESP-NOW (implementado no .ino)
+    QueueHandle_t     _filaDump = NULL;    // linhas de dump a transmitir
+    HookEspNow        _hookEspNow = NULL;  // envio ESP-NOW (implementado no .ino)
+    HookDumpEspNow    _hookDumpEspNow = NULL;
+    FilaComandos*     _filaCmd = NULL;     // fila de comandos compartilhada
+    volatile bool     _servidoresAtivos = false;  // _ws/_http iniciados?
+    volatile uint16_t _dumpPendentes = 0;  // linhas enfileiradas ainda nao transmitidas
+    portMUX_TYPE      _muxDump = portMUX_INITIALIZER_UNLOCKED;
+    volatile uint8_t  _clientCount = 0;    // número de clientes WS ativos
+    uint32_t          _clientesMask = 0;   // bit num = cliente aceito
+    volatile uint32_t _clientesRecusados = 0;
 
-    volatile bool _newCommand = false;  // flag para novo comando recebido
-    char          _lastCmd    = '\0';   // último comando
-    // Parametro do comando (ex.: "vbat 8.22" -> _lastParam = "8.22")
-    char          _lastParam[24] = {0};
-    uint8_t       _clientCount = 0;     // número de clientes WS ativos
+    // Contadores de diagnostico (item 9)
+    volatile uint32_t _telemDescartadas = 0;
+    volatile uint32_t _jsonTruncados = 0;
+    volatile uint32_t _dumpRecusas = 0;
+    volatile uint8_t  _filaTelemMax = 0;
+    volatile uint32_t _stackMinPalavras = 0xFFFFFFFFu;
+    uint32_t          _relatorioInicio = 0;
 
     // -------------------------------------------------------------------------
     // _onWsEvent() — callback interno de eventos WebSocket
     // -------------------------------------------------------------------------
     void _onWsEvent(uint8_t num, WStype_t type, uint8_t* payload, size_t length) {
         switch (type) {
-            case WStype_CONNECTED:
-                _clientCount++;
-                Serial.print(F("[WS] Cliente conectado #"));
-                Serial.println(num);
+            case WStype_CONNECTED: {
+                // Limite de clientes: cada cliente multiplica o custo do
+                // broadcast e o tempo da tarefa de rede. Excedentes sao
+                // desconectados e nao entram na contagem.
+                bool aceito = (num < 32) &&
+                              ((_clientesMask & (1u << num)) == 0) &&
+                              (_clientCount < MAX_WS_CLIENTS);
+                if (aceito) {
+                    _clientesMask |= (1u << num);
+                    _clientCount++;
+                    Serial.print(F("[WS] Cliente conectado #"));
+                    Serial.println(num);
+                } else {
+                    _clientesRecusados++;
+                    Serial.print(F("[WS] Cliente recusado (limite "));
+                    Serial.print(MAX_WS_CLIENTS);
+                    Serial.print(F(") #"));
+                    Serial.println(num);
+                    _ws.disconnect(num);
+                }
                 break;
+            }
 
             case WStype_DISCONNECTED:
-                if (_clientCount > 0) _clientCount--;
-                Serial.print(F("[WS] Cliente desconectado #"));
-                Serial.println(num);
+                if (num < 32 && (_clientesMask & (1u << num))) {
+                    _clientesMask &= ~(1u << num);
+                    if (_clientCount > 0) _clientCount--;
+                    Serial.print(F("[WS] Cliente desconectado #"));
+                    Serial.println(num);
+                }
                 break;
 
             case WStype_TEXT: {
-                // Converte payload para String para comparação
-                String msg;
-                msg.reserve(length);
-                for (size_t i = 0; i < length; i++) msg += (char)payload[i];
-                msg.trim();
+                // Copia para buffer local terminado em NUL; o parser de
+                // comandos e' o mesmo do ESP-NOW (fila_comandos.h).
+                char msg[160];
+                size_t n = (length < sizeof(msg) - 1) ? length : sizeof(msg) - 1;
+                memcpy(msg, payload, n);
+                msg[n] = '\0';
 
                 Serial.print(F("[WS] Comando recebido: "));
                 Serial.println(msg);
 
-                // Separa o parametro (ex.: "vbat 8.22" -> cmd "vbat", param "8.22")
-                String cmd = msg, param;
-                int esp = msg.indexOf(' ');
-                if (esp > 0) {
-                    cmd   = msg.substring(0, esp);
-                    param = msg.substring(esp + 1);
-                    param.trim();
-                }
-
-                if (cmd == "start" || cmd == "s") {
-                    _newCommand = true;
-                    _lastCmd    = 's';
-                } else if (cmd == "stop") {
-                    // Tem de setar a flag: o dispatch central so' consome comando
-                    // quando hasNewCommand() e' true (antes este ramo gravava o
-                    // caractere e o comando morria aqui).
-                    _newCommand = true;
-                    _lastCmd    = 'x';
-                } else if (cmd == "pause" || cmd == "p") {
-                    _newCommand = true;
-                    _lastCmd    = 'p';
-                } else if (cmd == "reset" || cmd == "r") {
-                    _newCommand = true;
-                    _lastCmd    = 'r';
-                } else if (cmd == "dump" || cmd == "d") {
-                    _newCommand = true;   // dispara o tratamento no loop principal
-                    _lastCmd    = 'd';    // dump do gravador de telemetria (RAM)
-                } else if (cmd == "reta" || cmd == "t") {
-                    _newCommand = true;   // reta unica de 500 mm (diagnostico)
-                    _lastCmd    = 't';
-                } else if (cmd == "retare" || cmd == "b") {
-                    _newCommand = true;   // reta unica de 500 mm em re (diagnostico)
-                    _lastCmd    = 'b';
-                } else if (cmd == "pivo" || cmd == "g") {
-                    _newCommand = true;   // pivo unico de 90 graus (diagnostico)
-                    _lastCmd    = 'g';
-                } else if (cmd == "pivo360" || cmd == "q") {
-                    _newCommand = true;   // volta unica de 360 graus (diagnostico)
-                    _lastCmd    = 'q';
-                } else if (cmd == "pivo360r" || cmd == "w") {
-                    _newCommand = true;   // volta unica de 360 graus no sentido horario
-                    _lastCmd    = 'w';
-                } else if (cmd == "vbat" || cmd == "v") {
-                    _newCommand = true;   // calibragem: "vbat <tensao_real>"
-                    _lastCmd    = 'v';
-                    strncpy(_lastParam, param.c_str(), sizeof(_lastParam) - 1);
-                    _lastParam[sizeof(_lastParam) - 1] = '\0';
+                ComandoRemoto cmd;
+                if (comandoDeTexto(msg, CANAL_WS, cmd)) {
+                    if (_filaCmd) {
+                        _filaCmd->registrar(cmd);
+                    } else {
+                        Serial.println(F("[WS] Fila de comandos nao configurada."));
+                    }
+                } else {
+                    Serial.println(F("[WS] Comando desconhecido (ignorado)."));
                 }
                 break;
             }

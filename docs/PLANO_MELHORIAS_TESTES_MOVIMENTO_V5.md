@@ -43,6 +43,63 @@ telemetria segmentada, mantendo a configuração; medir a rotação em ré dos d
 motores antes de assumir simetria da curva. Não alterar `DIST_RODAS_MM` ou
 ganhos com base apenas no resultado deste quadrado.
 
+## Status de implementação — 25/12/2026
+
+Implementação das Etapas 3 e 4 em `firmware_robo2wd_v5/`, sem alterar parâmetros
+de movimento (bitola, diâmetro, antecipações, frenagem, velocidades ou ganhos).
+O firmware compila; **não houve ensaio no solo**, então isto não é validação
+física.
+
+- **Etapa 0 (baseline):** commit `8b3201f` (22/12) é a V5 com feedforward
+  individual por motor. Compila com 1.162.564 B de flash (29% da partição
+  custom) e 124.576 B de RAM global (38%).
+- **Etapa 3 — resumo por segmento (implementado):**
+  - `telemetry_recorder.h`: tabela `RecSegmento` (8 entradas, limpa no
+    reancorar) com ticks no corte e estabilizados, timestamps de início/corte/
+    estabilização, yaw de corte/final, inércia, bateria e status (0 concluído,
+    1 interrompido). O dump Serial/WS imprime as linhas `SEG,...` depois das
+    amostras `REC,...`.
+  - `firmware_robo2wd_v5.ino`: registro no início/corte/fim de cada segmento;
+    publicação no JSON WS (`rs,rti,rtc,rte,rl,rtype,rc1,rc2,re1,re2,ryc,rye,ri,
+    rv,rst`) e limpeza no início do próximo segmento. Parada remota, bateria crítica e estol geram resumo com status 1.
+  - `robo_monitor/robo_ws_logger.py`: grava `<sessao>_segmentos.csv` com uma
+    linha por resumo (sem duplicar os pacotes de 2 Hz); `--replay` escreve
+    `<saida>_segmentos.csv` quando o dump tem linhas `SEG`.
+  - Testes novos em `tests/native/test_recorder.cpp` (campos, ordem, corte
+    único, status, tipo) e 4 casos em `tests/python/test_ferramentas.py`
+    (replay com/sem resumo, mapeamento do logger, deduplicação).
+- **Etapa 4 — progresso no dashboard (implementado e testado):**
+  - `rotularSegmento()` centraliza a exibição: `CONCLUIDO` → "Concluído",
+    `EMERGENCIA`/`FALHA` → "Interrompido", senão "Lado N de 4". Isso evita o
+    "5 de 4" interno e cobre parada/interrupção.
+  - `tests/python/test_dashboard.py` extrai a função do header e a roda com
+    Node (pula se não houver Node); cobre AGUARDO, lados 1–4 e estados finais.
+- **Etapas 1, 2 e 5 (pendentes, físicas):** medições de pivô/reta com ré/trena
+  e repetições controladas. Não alterar `DIST_RODAS_MM`, diâmetro, antecipações,
+  frenagem nem ganhos com base no quadrado de 22/12. Use o protocolo abaixo e
+  os CSVs brutos; só altere um parâmetro por rodada.
+
+## Protocolo de medição (Etapas 1, 2 e 5)
+
+Registre sempre: commit/versão do firmware, perfil, piso, carga, tensão antes/
+depois (multímetro; o ADC é acompanhamento), posição inicial, ponto de referência
+e o arquivo CSV bruto. Repetições inválidas vão para a tabela com o motivo.
+
+| Ensaios | O que medir | Como | N mínimo |
+|---|---|---|---|
+| Pivô 360° (Etapa 1) | yawAbs no corte, yawReal após estabilizar, ticks das duas rodas, bateria, ângulo externo | 5 repetições por sentido, robô no solo, parado entre repetições; marco externo para 360° | 10 (5+cada) |
+| Reta 500 mm ida/volta (Etapa 2) | distância real no centro do eixo, desvio lateral, ticks no corte/estabilizado, yaw no corte/final, bateria | 5 por sentido, partir do mesmo marco, medir no centro do eixo (não numa roda) | 10 (5+cada) |
+| Pivô 90° isolado (Etapa 2) | ângulo externo após parada total, ticks, inércia | 5 por sentido; esperar o robô parar antes de medir | 10 (5+cada) |
+| Quadrado A/B (Etapa 5) | erro por reta, ângulo por pivô, fechamento físico, `yawReal-yawOdom`, tempo, tensão | 5 por condição, ordem alternada, piso/carga/início iguais; invalidar colisão/levantamento/bateria fora da faixa | 10 no total |
+
+Leitura dos dados: o CSV de amostras continua com 17 colunas (REC) e o novo
+`*_segmentos.csv` tem 15 colunas (`ts_ms,lado,tipo,ts_inicio_ms,ts_corte_ms,
+ts_est_ms,ticks_corte_esq,ticks_corte_dir,ticks_est_esq,ticks_est_dir,
+yaw_corte_deg,yaw_est_deg,inercia_deg,vbat_v,status`). O replay do dump gera
+os dois; o logger remoto gera o resumo em tempo real. Compare medianas e
+dispersão, não só a média, e só declare melhora se o efeito superar a variação
+das repetições.
+
 ## Evidências que motivam o plano
 
 Foram comparados dois quadrados completos:

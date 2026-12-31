@@ -689,3 +689,255 @@ Medição em bancada/solo com 4 pivôs: a **8,20 V** o giro real médio foi **90
 - **Firmware:** odometria recalibrada para roda de 66 mm (10.417 ticks por reta); corte de pivô por delta real de yaw (`g_yawStartSeg`) com guarda de 200 ticks e tolerância de 0,5° (89,5°); K_SYNC=0.15, IMU_KP_YAW_RETA=2.0; PWM clamp ±50 µs; giro pivô 35 RPM.
 - **Dashboard:** quadrado ideal usando coordenadas reais (500 mm); rastro real em verde com odometria cumulativa; indicador de pose (X, Y, θ) numérico; seta de direção corrigida.
 - **Documentação:** README atualizado com resumo das mudanças.
+
+## Atualizacoes Recentes (30/12/2026)
+
+- **Item 9 do plano de medio prazo (telemetria/comandos):** criada a `FilaComandos` (`fila_comandos.h`) compartilhada por WebSocket e ESP-NOW, com STOP em flag dedicada que limpa os comandos anteriores; o slot unico `_newCommand`/`_lastCmd` foi removido. O dump remoto agora e' enfileirado linha a linha pelo `loop()` e transmitido pela tarefa de rede (WebSocket ou ESP-NOW), sem acesso ao socket fora dela. Adicionados limite de 3 clientes WS, contadores de descartes/truncamentos/recusas e pico de pilha da tarefa (relatorio a cada 60 s no Serial). Novo teste nativo `test_fila_comandos.cpp`; testes Python ajustados.
+- **Compilacao (core 3.1.2):** 1.164.416 B de flash (88%), 124.552 B de RAM (38%). A DRAM ficou no limite: `CMD_PARAM_MAX` foi mantido em 24 B, a fila de dump usa profundidade 2 (heap) e o buffer de linha do dump passou para a pilha do `loop()`.
+
+- **Gravacao e validacao de bancada (30/12/2026):** firmware gravado pela COM4 (ESP32-D0WD-V3, MAC `34:94:54:f0:4e:cc`; 1.164.544 B) e boot conferido pelo Serial (IMU BMI160, Wi-Fi em `192.168.0.103`, HTTP/WS ativos). Com o cabo removido, os testes via WebSocket validaram: limite de 3 clientes (com o dashboard aberto no Chrome, 2 conexoes extras aceitas e a 3a recusada); rajada `start`+`stop` (parada imediata, sem `start` residual); `start` -> movimento -> `stop` remoto; dump completo com marcadores `[SEG]`/cabecalho/`[REC] Dump concluido.`; recusa de `start` e de `dump` duplicado durante o despejo; `start`/`stop` aceitos apos o termino.
+- **Quadrado completo via WebSocket (30/12/2026, bateria 7,90-8,09 V):** `CONCLUIDO` em 21,65 s (415 pacotes de telemetria). Retas: 499,2 / 500,5 / 499,8 / 499,5 mm (alvo 500 mm), com desvio de rumo de -1,70 / -1,30 / -4,60 / -2,90 graus. Pivos: 90,0 / 90,8 / 91,1 / 89,4 graus (alvo 90 graus). Rumo final `yawReal = 350,8 graus` (erro -9,2 graus vs 360), `yawOdom = 356,9 graus`, `yawAbs = 334,3 graus`, divergencia final -22,6 graus; fechamento estimado pelos vetores das retas ~54,5 mm. Dump: 413 linhas `REC` (18 colunas, com `yawReal`) + 8 linhas `SEG` (status 0). Logs em `robo_monitor/logs/quadrado_20261230_181204/`.
+- **Testes:** 5 suites nativas (cinematica 17, pivo 17, fusao 16, gravador e fila de comandos) e 34 testes Python (1 skip), todos verdes. Proximo passo do plano de medio prazo: item 5 (missoes parametrizaveis); pendente apenas validar dump via ESP-NOW e queda do AP.
+- **Validacao ESP-NOW (30/12/2026, gateway na COM5):** corrigidos tres problemas encontrados na primeira bancada. (1) **Telemetria truncada:** o JSON ESP-NOW passava de 250 B e `EspNowLink::sendTelemetry()` cortava em 249 B, gerando JSON invalido e CSV do gateway so com cabecalho; o firmware agora usa formato completo (com `yawReal`/`vbat`) e fallback reduzido (todos os campos do CSV) se passar de 249 B, e o enlace recusa payload invalido em vez de truncar. (2) **Comandos perdidos:** o gateway enviava broadcast sem ACK e o modem sleep do Wi-Fi do robo (associado ao AP) descartava pacotes; o robo passou a usar `WIFI_PS_NONE` e o gateway aprende o MAC do robo pela telemetria, envia em unicast com ACK, reenvia ate 5 vezes (120 ms) e ainda varre os canais 1..13 automaticamente (o AP trocou de canal entre 10 e 11), travando no canal em que recebe telemetria. O gateway tambem ganhou mutex na Serial (linhas `TELEM:`/`DBG:` nao se misturam mais). (3) **`gateway_espnow.py`:** reconhece `REC`/`SEG`/marcadores, salva o dump em `<csv>_dump.txt` (reproduzivel com `robo_ws_logger.py --replay`), nao duplica mais as linhas `REC` e aceita os comandos `reta`/`retare`/`pivo`/`pivo360`/`pivo360r`/`vbat`. Firmware do robo regravado pela COM4 (1.164.660 B flash / 124.552 B RAM) e gateway pela COM5 (896.024 B). Resultado: 5/5 ciclos `start`/`stop` via gateway (todos pararam), rajada `start`+`stop` terminou em `CONCLUIDO`, telemetria JSON 27/27 valida gravada no CSV (17 colunas), dump via ESP-NOW com 13 `REC` + 1 `SEG` + marcadores, CSV e replay conferidos. Testes: 5 suites nativas e 38 testes Python (1 skip), todos verdes. Logs em `robo_monitor/logs/espnow_gateway_20261230/`; pendente apenas queda/reconexao do AP em campo.
+- **Quadrado completo via ESP-NOW (30/12/2026, gateway COM5, sem cabo no robo):** `CONCLUIDO` em 20,98 s (telemetria `RETA`->`CONCLUIDO`), sem `EMERGENCIA`/`FALHA`; transicoes `RETA/PIVO` x4 e `CONCLUIDO`. Retas: `499,3 / 499,6 / 500,6 / 498,8 mm` (erro maximo 1,2 mm vs 500). Pivos: `90,5 / 90,2 / 90,6 / 90,8 graus` (erro 0,2-0,8 graus vs 90). Rumo: `yawReal final = 353,18 graus` (erro -6,82 graus vs 360), `yawOdom = 349,51`, `yawAbs = 334,81`, divergencia final -14,70 graus; derivas nas retas `-1,3 / -0,2 / -6,5 / -0,9 graus` (principal anomalia na reta 3). Fechamento estimado: 53,7 mm pela soma vetorial com rumos no inicio das retas (mesma metodologia do quadrado WS anterior) e 77,3 mm integrando os `REC` das retas; caminho das retas 1998,2 mm. Bateria 7,47-7,64 V (final 7,60 V; SEG 7,58-7,62 V). Dump via ESP-NOW: 399 linhas (388 `REC` de 17 colunas + 8 `SEG` status 0 + 3 marcadores) em 42,07 s (~105 ms/linha), `replay` gerou 388 amostras e 8 resumos; telemetria JSON 303/303 valida. Observacao: a telemetria ESP-NOW chega a ~14,4 Hz efetivos em movimento (alvo 20 Hz) porque o robo transmite em broadcast sem ACK - 16 intervalos >150 ms, maximo 505 ms; comandos e dump usam unicast/ACK e nao foram afetados. Logs em `robo_monitor/logs/quadrado_espnow_20261230_185354/` (`analise.json`, `dump.txt`, `telemetry.jsonl`, `replay.csv`). Falta apenas queda/reconexao do AP em campo.
+
+## Ajustes de precisao propostos em 30/12/2026 (implementacao por itens)
+
+Itens da analise `ANALISE_DESVIOS_TRAJETORIA.md`, implementados um a um. Como o
+robo nao estava conectado (nenhuma COM disponivel em 31/12/2026), as mudancas
+de firmware foram compiladas e cobertas por testes nativos/Python; a validacao
+no solo de cada item fica pendente de reconectar o robo.
+
+### Item 1 - Fechar o rumo no ultimo pivo (360 graus)
+
+- **Implementacao:** nova funcao `anguloAlvoFechamento()` em
+  `robo_matematica.h` (normaliza o rumo para [0,360) e devolve quanto falta
+  para 360, limitado a [5,180] graus) e flag `FECHAR_RUMO_ULTIMO_PIVO 1` em
+  `config.h`. No quarto pivo do quadrado (quando `g_ladoAtual == QUADRADO_LADOS`),
+  a FSM calcula o alvo a partir de `yawReal = yawGlobalAtivo() + g_inerciaTotal`
+  em vez de usar `ANGULO_CURVA_GRAUS`; os tres primeiros pivos, o modo pivo
+  unico e o pivo 360 continuam inalterados.
+- **Testes:** 7 novos casos em `tests/native/test_pivo.cpp` (fixtures reais
+  262,4/263,3 graus, normalizacao de negativos e >360, limites de 5 e 180
+  graus). 5 suites nativas e 38 testes Python verdes (1 skip).
+- **Compilacao (core 3.1.2):** 1.165.292 B de flash (88%), 124.552 B de RAM
+  (38%).
+- **Validacao no solo:** pendente (robo desconectado).
+
+### Item 2 - Reforcar controle de rumo na reta
+
+- **Implementacao:** `IMU_KP_YAW_RETA` aumentado de 2,0 para 4,0 e adicionado
+  termo integral curto `IMU_KI_YAW_RETA = 0,5 us/(grau*s)`, com saturacao da
+  contribuicao em `IMU_INT_CLAMP_US = 20 us` (anti-windup) e reset a cada
+  segmento/reancoragem. Nova funcao `atualizarIntegralYaw()` em
+  `robo_matematica.h`. O sinal `+=` do termo de yaw foi mantido.
+- **Testes:** 5 novos casos em `tests/native/test_pivo.cpp` (acumulo, saturacao
+  positiva/negativa e normalizacao em +-180). 5 suites nativas e testes Python
+  verdes.
+- **Compilacao (core 3.1.2):** 1.165.388 B de flash (88%), 124.560 B de RAM
+  (38%).
+- **Validacao no solo:** pendente (robo desconectado).
+
+### Item 3 - Ativar e realimentar a fusao sensorial
+
+- **Implementacao:** `FUSAO_SENSORIAL_ATIVA` alterado de 0 (modo sombra) para 1.
+  O rumo global (`yawAbs`, `yawReal`, divergencia) passa a usar `g_yawFundido`.
+  Na reta, o erro de rumo do controle (`yawError`) passa a ser a variacao do
+  rumo fundido desde o inicio do segmento (`g_yawStartGlobal`), normalizada em
+  +-180 graus, em vez do yaw local puro da IMU. Os pivos continuam parando pelo
+  yaw local (criterio validado) e a inercia continua entrando em `yawReal` via
+  `g_inerciaTotal`.
+- **Testes:** novo caso Python de regressao estatica (flag ativa e uso de
+  `g_yawStartGlobal`); 5 suites nativas e 39 testes Python verdes (1 skip).
+- **Compilacao (core 3.1.2):** 1.165.504 B de flash (88%), 124.560 B de RAM
+  (38%).
+- **Validacao no solo:** pendente (robo desconectado).
+
+### Item 4 - Reduzir a inercia do pivo
+
+- **Implementacao:** `VELOCIDADE_GIRO_RPM` reduzido de 20,0 para 18,0 RPM em
+  `config.h`. O piso da rampa (`VELOCIDADE_MIN_PIVO_RPM = 12,0`) e a
+  antecipacao (`PIVO_ANTECIPACAO_GRAUS = 5,7`) foram mantidos; a recalibragem da
+  antecipacao no chao fica pendente de teste com o robo.
+- **Testes:** 5 suites nativas e 39 testes Python verdes (1 skip).
+- **Compilacao (core 3.1.2):** 1.165.504 B de flash (88%), 124.560 B de RAM
+  (38%).
+- **Validacao no solo:** pendente (robo desconectado).
+
+### Item 5 - Trim das rodas
+
+- **Implementacao:** novos fatores `TRIM_RODA_M1 = 1,010` (+1% no RPM alvo da
+  roda esquerda) e `TRIM_RODA_M2 = 1,000` em `config.h`, aplicados ao alvo da
+  reta via `aplicarTrimRpm()` (`robo_matematica.h`). O trim e' multiplicativo,
+  entao preserva o sentido em re e nao altera os pivos. Valor inicial derivado
+  da assimetria observada (M1 atras em -36 a -179 ticks); calibrar em reta
+  longa no chao.
+- **Testes:** 3 novos casos em `tests/native/test_pivo.cpp`; teste Python de
+  regressao atualizado para a nova expressao do alvo. 5 suites nativas e 39
+  testes Python verdes (1 skip).
+- **Compilacao (core 3.1.2):** 1.165.504 B de flash (88%), 124.560 B de RAM
+  (38%).
+- **Validacao no solo:** pendente (robo desconectado).
+
+### Item 6 - Piso/cabos do lado 3
+
+- **Acao de bancada (sem mudanca de firmware):** revisar o trecho do piso e a
+  passagem dos cabos de alimentacao no terceiro lado, manter a bateria na mesma
+  faixa de tensao (~7,9-8,1 V) entre corridas comparativas e repetir o quadrado.
+  Pendente: exige o robo fisicamente disponivel.
+
+### Item 7 - Telemetria ESP-NOW em unicast para o gateway
+
+- **Implementacao:** `ESPNOW_GATEWAY_MAC` em `config.h` deixou de ser broadcast
+  (`FF:FF:FF:FF:FF:FF`) e passou a ser o MAC do gateway da COM5
+  (`3C:71:BF:9D:54:68`). O robo ja registra esse peer em `addPeerAfterChannel()`
+  e envia a telemetria por `esp_now_send(_gatewayMac, ...)`; com unicast o
+  driver passa a receber ACK e a taxa efetiva deve se aproximar do alvo de
+  20 Hz. Se o gateway for regravado/outro ESP32, atualizar o MAC.
+- **Testes:** novo caso Python de regressao estatica conferindo o MAC unicast;
+  5 suites nativas e 40 testes Python verdes (1 skip).
+- **Compilacao (core 3.1.2):** 1.165.504 B de flash (88%), 124.560 B de RAM
+  (38%).
+- **Validacao no solo:** pendente (robo e gateway desconectados).
+
+### Situacao apos os itens 1-7 (31/12/2026)
+
+- Todos os ajustes de firmware da analise foram implementados e compilam no
+  core 3.1.2; o comportamento antigo de cada um pode ser restaurado pelas flags
+  `FECHAR_RUMO_ULTIMO_PIVO`, `IMU_KP_YAW_RETA`/`IMU_KI_YAW_RETA`,
+  `FUSAO_SENSORIAL_ATIVA`, `VELOCIDADE_GIRO_RPM`, `TRIM_RODA_M1/M2` e
+  `ESPNOW_GATEWAY_MAC` em `config.h`.
+- **Pendente de bancada:** gravar o firmware na COM4, validar reta isolada
+  (itens 2, 3 e 5), pivo isolado/quadrado (itens 1, 3 e 4, recalibrando
+  `PIVO_ANTECIPACAO_GRAUS` se necessario), revisar piso/cabos do lado 3 (item 6)
+  e repetir o quadrado via ESP-NOW em unicast (item 7), atualizando a analise com
+  os novos desvios.
+
+### Validacao no solo apos os itens 1-7 (31/12/2026, WebSocket)
+
+- **Gravacao:** firmware gravado pela COM4 (ESP32 MAC `34:94:54:f0:4e:cc`),
+  hash verificado; robo solto do USB e quadrado executado via WebSocket.
+- **Resultado:** `CONCLUIDO` em 22,57 s, bateria 7,53-7,57 V, todos os 8
+  segmentos com status 0 (sem `EMERGENCIA`/`FALHA`).
+- **Rumo final:** `yawReal = 360,10 graus` (erro +0,10 grau vs 360, contra
+  -9,2 graus no quadrado WS anterior), `yawAbs = 341,76`, `yawOdom = 354,75`,
+  divergencia final -12,99 graus. O 4o pivo mirou 96,1 graus e fechou a volta
+  (item 1).
+- **Retas:** comprimento 499,7 / 500,4 / 498,7 / 497,3 mm (aprox., pelos ticks
+  com antecipacao) e derivas de rumo por reta -3,2 / -1,2 / -0,1 / -0,4 graus,
+  sem a anomalia de -6,5 graus que existia no lado 3 (itens 2/3).
+- **Pivos:** 1o-3o com giro real estimado 89,8 / 90,3 / 89,2 graus e inercias
+  5,2 / 5,1 / 4,5 graus; 4o pivo com inercia 5,7 graus e giro 96,1 graus
+  (fechamento intencional para 360). Inercia media 5,1 graus (antes 5,5 graus,
+  item 4).
+- **Dump:** 415 linhas `REC` + 8 `SEG` + marcador de conclusao, salvo em
+  `robo_monitor/logs/quadrado_ws_20261231_135031/` (`telemetry.jsonl`,
+  `dump.txt`).
+- **Pendente:** item 7 (telemetria ESP-NOW unicast) nao foi validado porque o
+  gateway nao estava conectado (COM5 ausente); validar em bancada junto com a
+  revisao fisica do piso/cabos do lado 3 (item 6).
+
+### Validacao do gateway / item 7 (31/12/2026, ESP-NOW unicast)
+
+- **Gateway conectado na COM5:** MAC confirmado no boot
+  `3C:71:BF:9D:54:68`, igual ao `ESPNOW_GATEWAY_MAC` gravado no robo (peer
+  unicast registrado); robo aprendido pelo gateway em
+  `34:94:54:F0:4E:CC`.
+- **Enlace:** telemetria em unicast recebida no gateway, comandos `start` e
+  `dump` entregues (um reenvio por "sem ACK" no dump, entregue na tentativa
+  seguinte). Durante a recepcao ativa o intervalo mediano de telemetria em
+  movimento foi de **50 ms (20 Hz)**; o gateway trocou de canal junto com o AP
+  (11 -> 2) durante a corrida e a busca automatica retomou o enlace (houve uma
+  lacuna de 7,8 s ate o reajuste).
+- **Quadrado completo via ESP-NOW:** `CONCLUIDO` em 21,65 s, sem
+  `EMERGENCIA`/`FALHA`, bateria 7,45-7,48 V. `yawReal = 360,26 graus` (erro
+  +0,26 grau), `yawAbs = 342,42`, `yawOdom = 352,27`, divergencia -9,85 graus.
+  Retas com derivas -0,4 / -1,2 / -1,0 / -1,0 graus; pivos 1-3 com giro real
+  estimado 90,2 / 88,9 / 90,8 graus (inercias 5,8 / 4,6 / 5,4 graus) e 4o pivo
+  fechando em 360,26 graus (inercia 5,8 graus). Dump: 404 linhas `REC` + 8
+  `SEG` (todos status 0) + marcador de conclusao.
+- **Logs:** `robo_monitor/logs/quadrado_espnow_20261231_135707/`
+  (`telemetry.jsonl`, `dump.txt`, `gateway_serial.txt`).
+- **Observacao:** o gateway nao precisa ser regravado; o item 7 esta validado.
+  A lacuna de telemetria por troca de canal do AP e a pendencia conhecida de
+  reconexao em campo.
+
+### Item 6 - Quadrado em outro local (31/12/2026 ~14:04)
+
+- **Objetivo:** verificar se a anomalia do lado 3 (deriva de -6,5 graus em
+  30/12/2026) era do piso/cabos ou do robo, repetindo o quadrado em outro local.
+- **Resultado:** `CONCLUIDO` em ~20,3 s (8 segmentos, todos status 0), bateria
+  7,39-7,43 V. `yawReal = 360,50 graus` (erro +0,50 grau), `yawAbs = 343,40`,
+  `yawOdom = 358,30`, divergencia final -14,90 graus. Derivas nas retas:
+  -1,5 / -2,0 / -1,3 / -0,8 graus; o lado 3 nao se destacou (mesma faixa dos
+  demais). Pivos 1-3 com giro real estimado 90,5 / 91,0 / 90,4 graus
+  (inercias 5,9 / 5,8 / 6,0 graus) e 4o pivo com giro intencional de 95,0 graus
+  fechando em 360,5 graus (inercia 5,2 graus). Dump com 464 `REC` + 8 `SEG`.
+- **Conclusao:** o comportamento permaneceu normal em outro local e a anomalia
+  do lado 3 nao se reproduziu; nao ha evidencia de defeito especifico do robo
+  no lado 3. A hipotese mais provavel para o evento de 30/12 e uma perturbacao
+  pontual de piso/cabo/aderencia (a bateria mais baixa, ~7,4 V, tambem nao
+  reproduziu o problema). Manter a revisao visual de cabos/piso como
+  preventiva e reavaliar se a anomalia voltar.
+- **Logs:** `robo_monitor/logs/quadrado_ws_20261231_1404/dump.txt`.
+
+### Repeticao do quadrado (31/12/2026 ~14:08, WebSocket)
+
+- **Resultado:** `CONCLUIDO` em ~21,2 s, 8 segmentos status 0, bateria 7,37-7,38 V.
+  `yawReal = 361,18 graus` (erro +1,18 grau), `yawAbs = 347,20`,
+  `yawOdom = 345,70`, divergencia final +1,50 graus. Dump: 413 `REC` + 8 `SEG`.
+- **Retas:** comprimentos ~499-500 mm; derivas de rumo -1,7 / -1,4 / -1,1 /
+  **+5,7 graus** na reta 4. Na reta 4 a roda esquerda (M1) ficou atras da
+  direita em ~365 ticks no fim (contra ~60-75 ticks nas retas normais), com
+  IMU lendo +7 graus e odometria -7 graus durante o trecho: assinatura de
+  perturbacao mecanica/patinacao pontual no lado 4. O 4o pivo compensou e
+  fechou em 361,2 graus.
+- **Pivos:** 1-3 com giro real estimado 90,7 / 89,3 / 89,5 graus (inercias
+  5,0 / 4,7 / 4,6 graus); 4o pivo com 90,8 graus (inercia 5,2 graus).
+- **Leitura:** a anomalia nao e' fixa do lado 3 nem do robo; ela apareceu uma
+  vez no lado 3 (30/12) e agora no lado 4, sempre associada a uma diferenca
+  grande de ticks entre rodas (perda de aderencia/obstaculo/cabo). Reforca a
+  hipotese de perturbacao fisica pontual no piso/cabos; revisar cabos e
+  verificar se ha pontos de atrito no trajeto.
+- **Logs:** `robo_monitor/logs/quadrado_ws_20261231_140806/`.
+
+### Quadrado com carga adicional em outra posicao (31/12/2026 ~14:11, WebSocket)
+
+- **Condicao:** robo reposicionado no solo e com carga aumentando o peso.
+- **Resultado:** `CONCLUIDO` em ~34,5 s (contra ~21 s sem carga), 8 segmentos
+  status 0, bateria 7,30-7,37 V. `yawReal = 359,10 graus` (erro -0,90 grau),
+  `yawAbs = 352,30`, `yawOdom = 385,50`, divergencia -33,20 graus. Dump: 457
+  `REC` + 8 `SEG`.
+- **Retas:** derivas -0,1 / -2,3 / -1,2 / -2,1 graus (sem anomalia pontual
+  grande); ticks M1-M2 no fim das retas -69 / -175 / -101 / -55.
+- **Pivos:** inercias menores com o peso (2,9 / 2,3 / 3,5 / 3,8 graus) e giros
+  reais dos pivos 1-3 de 87,3 / 87,4 / 88,0 graus (~2-3 graus aquem de 90); o
+  4o pivo fechou em 359,1 graus. O aumento de peso reduziu a inercia do pivo,
+  entao a antecipacao atual de 5,7 graus passou a cortar cedo demais; se a carga
+  for permanente, recalibrar `PIVO_ANTECIPACAO_GRAUS` para ~3-3,5 graus.
+- **Leitura:** o fechamento continuou bom (359,1 graus) sem perturbacao grande
+  numa reta especifica; a carga aumentou a duracao e a divergencia de odometria
+  (patinagem), mas o controle por IMU/fusao manteve o rumo. Logs em
+  `robo_monitor/logs/quadrado_ws_20261231_141107/`.
+
+### Quadrado sem carga apos testes com carga (31/12/2026 ~14:21, WebSocket)
+
+- **Resultado:** `CONCLUIDO` em ~20,7 s, 8 segmentos status 0, bateria
+  7,23-7,30 V. `yawReal = 360,42 graus` (erro +0,42 grau), `yawAbs = 345,72`,
+  `yawOdom = 352,88`, divergencia -7,20 graus. Dump: 404 `REC` + 8 `SEG`.
+- **Retas:** derivas -2,0 / -1,3 / -1,6 / -1,2 graus; ticks M1-M2 no fim das
+  retas -81 / -89 / -117 / -83 (media ~-92, ~-0,9%, ainda M1 atras).
+- **Pivos 1-3:** giros reais estimados 90,2 / 90,1 / 89,7 graus, inercias
+  4,9 / 5,0 / 4,9 graus; 4o pivo fechou em 360,4 graus (inercia 5,7 graus).
+- **Avaliacao de calibracao sem carga:**
+  - `PIVO_ANTECIPACAO_GRAUS = 5,7` esta adequada sem carga (pivos 1-3 dentro de
+    0,3 grau de 90). Nao alterar; a antecipacao menor (~3-3,5 graus) so se a
+    carga adicional for permanente.
+  - `TRIM_RODA_M1 = 1,010`: a roda esquerda ainda termina ~92 ticks atras em
+    media; um ajuste fino para ~1,015-1,020 e possivel, mas o ganho e' pequeno
+    e deve ser calibrado em reta isolada longa.
+  - Bateria em 7,23-7,30 V (mais baixa que os testes anteriores): recarregar
+    antes de comparacoes finas; a compensacao de tensao esta ativa.
+  - Demais parametros (fusao, integral de rumo, fechamento do 4o pivo)
+    aparentam estar adequados; nenhuma outra calibracao e' necessaria.
+- **Logs:** `robo_monitor/logs/quadrado_ws_20261231_142100/`.

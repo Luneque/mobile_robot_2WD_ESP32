@@ -83,6 +83,49 @@ int main() {
     CHECK(fabs(ultimo - 3276.6) < 0.05,
           "ultima coluna deveria ser o rpmAlvo (3276.6), veio outro valor");
 
+    // 6) Resumo por segmento (Etapa 3): campos, ordem, publicação e status.
+    rec.clear();
+    rec.iniciarSegmento(1000, 1, 0);            // lado 1, reta
+    CHECK(rec.ultimoResumo() == nullptr, "novo segmento não deve publicar resumo");
+    rec.registrarCorte(1500, 100, 120, 45.0f);
+    rec.registrarCorte(1600, 999, 999, 999.0f);  // deve ser ignorado
+    rec.finalizarSegmento(2000, 100, 120, 45.5f, 7.80f, 0);
+    CHECK(rec.resumoCount() == 1, "deve haver 1 resumo");
+    const RecSegmento* rs = rec.ultimoResumo();
+    CHECK(rs != nullptr, "ultimoResumo deveria existir");
+    if (rs) {
+        CHECK(rs->tsInicio == 1000 && rs->tsCorte == 1500 && rs->tsEst == 2000,
+              "timestamps do resumo");
+        CHECK(rs->ticksCorte1 == 100 && rs->ticksCorte2 == 120, "ticks no corte");
+        CHECK(rs->ticksEst1 == 100 && rs->ticksEst2 == 120, "ticks estabilizados");
+        CHECK(rs->yawCorte_x10 == 450 && rs->yawEst_x10 == 455, "yaw em 0,1°");
+        CHECK(rs->inercia_x10 == 5, "inércia em 0,1°");
+        CHECK(rs->vbat_x100 == 780, "bateria em 0,01 V");
+        CHECK(rs->status == 0, "status concluído");
+    }
+    char seg[224];
+    size_t ns = rec.dumpResumoLinha(0, seg, sizeof(seg));
+    CHECK(ns > 0 && ns < sizeof(seg), "linha SEG deve caber no buffer");
+    int partesSeg = 1;
+    for (size_t i = 0; i < ns; i++) if (seg[i] == ',') partesSeg++;
+    CHECK(partesSeg == 16, "linha SEG deve ter SEG + 15 campos");
+    CHECK(strstr(seg, "SEG,2000,1,reta,1000,1500,2000,") != NULL,
+          "ordem/valor do cabeçalho SEG");
+    CHECK(strstr(seg, ",45.00,45.50,0.50,7.80,0") != NULL,
+          "valores do resumo (yaw, inércia, vbat, status)");
+
+    // Segmento interrompido e troca de lado/pivô
+    rec.iniciarSegmento(3000, 2, 1);
+    rec.finalizarSegmento(3100, 200, 220, 90.0f, 7.70f, 1);
+    CHECK(rec.resumoCount() == 2, "deve haver 2 resumos");
+    CHECK(rec.ultimoResumo() != nullptr, "segundo resumo publicado");
+    CHECK(rec.ultimoResumo()->status == 1, "status interrompido");
+    CHECK(rec.ultimoResumo()->tipo == 1, "tipo pivô");
+    char seg2[224];
+    size_t ns2 = rec.dumpResumoLinha(1, seg2, sizeof(seg2));
+    CHECK(ns2 > 0 && strstr(seg2, "SEG,3100,2,pivo,3000,3100,3100,") != NULL,
+          "resumo de pivô deve usar o tipo correto");
+
     printf("test_recorder: %d falhas\n", falhas);
     return falhas == 0 ? 0 : 1;
 }

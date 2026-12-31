@@ -55,6 +55,45 @@ static inline bool atingiuMetaPivo(int32_t avgTicks, float yawAbs,
             (avgTicks >= (int32_t)(targetTicks * PIVO_FALLBACK_FATOR)));
 }
 
+// Normaliza um angulo para [0, 360).
+static inline float normalizarAngulo360(float graus) {
+    float r = fmodf(graus, 360.0f);
+    if (r < 0.0f) r += 360.0f;
+    return r;
+}
+
+// Angulo que falta para fechar 360 graus a partir do rumo real atual.
+// Usado no ultimo pivo do quadrado para zerar o erro acumulado das retas.
+// Limitado a [5, 180] graus para evitar alvos degenerados (rumo ja fechado)
+// ou giros absurdos caso a estimativa de rumo esteja corrompida.
+static inline float anguloAlvoFechamento(float yawRealGraus) {
+    float alvo = 360.0f - normalizarAngulo360(yawRealGraus);
+    if (alvo < 5.0f) alvo = 5.0f;
+    if (alvo > 180.0f) alvo = 180.0f;
+    return alvo;
+}
+
+// Normaliza um angulo para [-180, 180).
+static inline float normalizarAngulo180(float graus) {
+    float r = fmodf(graus + 180.0f, 360.0f);
+    if (r < 0.0f) r += 360.0f;
+    return r - 180.0f;
+}
+
+// Aplica o trim multiplicador de RPM de cada roda (item 5).
+static inline float aplicarTrimRpm(float rpmAlvo, float fatorTrim) {
+    return rpmAlvo * fatorTrim;
+}
+
+// Integral do erro de rumo na reta com saturacao (anti-windup).
+static inline float atualizarIntegralYaw(float integral, float erroGraus,
+                                         float dt, float maxIntegral) {
+    integral += erroGraus * dt;
+    if (integral > maxIntegral) integral = maxIntegral;
+    if (integral < -maxIntegral) integral = -maxIntegral;
+    return integral;
+}
+
 // ────────────────────────────────────────────────────────────────────────────
 // Fusao sensorial (filtro complementar 1D adaptativo para Yaw).
 //

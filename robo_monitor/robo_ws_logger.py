@@ -117,6 +117,10 @@ class RoboLogger:
         self._arquivo_csv = None
         self._escritor_csv = None
         self._caminho_csv: pathlib.Path | None = None
+        self._arquivo_seg = None
+        self._escritor_seg = None
+        self._caminho_seg: pathlib.Path | None = None
+        self._ultimo_resumo_ts = 0
 
         # Imports dinâmicos do rich (após verificação)
         from rich.console import Console
@@ -127,9 +131,13 @@ class RoboLogger:
         PASTA_LOGS.mkdir(parents=True, exist_ok=True)
         timestamp_str = self.inicio_sessao.strftime("%Y%m%d_%H%M%S")
         self._caminho_csv = PASTA_LOGS / f"sessao_{timestamp_str}.csv"
+        self._caminho_seg = PASTA_LOGS / f"sessao_{timestamp_str}_segmentos.csv"
 
         self._arquivo_csv = open(self._caminho_csv, "w", newline="", encoding="utf-8")
         self._escritor_csv = csv.writer(self._arquivo_csv)
+        self._arquivo_seg = open(self._caminho_seg, "w", newline="", encoding="utf-8")
+        self._escritor_seg = csv.writer(self._arquivo_seg)
+        self._escritor_seg.writerow(CABECALHO_SEGMENTOS)
 
         # Cabeçalho do CSV
         self._escritor_csv.writerow([
@@ -153,10 +161,20 @@ class RoboLogger:
         ])
 
     def _fechar_csv(self):
-        """Fecha o arquivo CSV com segurança."""
+        """Fecha os arquivos CSV com segurança."""
         if self._arquivo_csv and not self._arquivo_csv.closed:
             self._arquivo_csv.flush()
             self._arquivo_csv.close()
+        if self._arquivo_seg and not self._arquivo_seg.closed:
+            self._arquivo_seg.flush()
+            self._arquivo_seg.close()
+
+    def _gravar_resumo(self, dados: dict):
+        """Grava o resumo de segmento publicado no fim do trecho."""
+        if self._escritor_seg is None:
+            return
+        self._escritor_seg.writerow(resumo_linha(dados))
+        self._arquivo_seg.flush()
 
     def _gravar_linha_csv(self, dados: dict):
         """Grava uma linha de telemetria no CSV."""
@@ -350,6 +368,19 @@ class RoboLogger:
             self._gravar_linha_csv(dados)
         except json.JSONDecodeError:
             self.erros_json += 1
+            return
+
+        # Resumo de segmento (Etapa 3): o firmware publica rs != 0 no pacote
+        # seguinte ao fim do trecho e zera no início do próximo. Grava uma linha
+        # por resumo, sem duplicar os pacotes 2 Hz de repouso.
+        rs = dados.get("rs")
+        try:
+            rs_int = int(rs)
+        except (TypeError, ValueError):
+            rs_int = 0
+        if rs_int and rs_int != self._ultimo_resumo_ts:
+            self._ultimo_resumo_ts = rs_int
+            self._gravar_resumo(dados)
 
     def imprimir_resumo(self):
         """Imprime o resumo da sessão ao encerrar."""
@@ -383,35 +414,71 @@ CABECALHO_CSV = [
     "ticks_esq", "ticks_dir", "ticks_alvo", "pwm_esq_us", "pwm_dir_us", "rpm_alvo",
 ]
 
+# Resumos por segmento (Etapa 3): linhas "SEG,..." com 15 campos após o prefixo.
+CABECALHO_SEGMENTOS = [
+    "ts_ms", "lado", "tipo", "ts_inicio_ms", "ts_corte_ms", "ts_est_ms",
+    "ticks_corte_esq", "ticks_corte_dir", "ticks_est_esq", "ticks_est_dir",
+    "yaw_corte_deg", "yaw_est_deg", "inercia_deg", "vbat_v", "status",
+]
+TAMANHO_SEG = 16   # "SEG" + 15 campos
+
+
+def resumo_linha(dados: dict) -> list:
+    """Linha CSV do resumo de segmento a partir do JSON da telemetria."""
+    chaves = ("rs", "rl", "rtype", "rti", "rtc", "rte",
+              "rc1", "rc2", "re1", "re2", "ryc", "rye", "ri", "rv", "rst")
+    return ["" if dados.get(k) is None else str(dados.get(k)) for k in chaves]
+
 # Linhas novas do gravador (15/12/2026): REC + 17 campos. O formato antigo
 # (REC + 16, sem yawReal) ainda é aceito no replay e sai com 16 colunas.
 TAMANHO_NOVO = 18   # "REC" + 17
 TAMANHO_ANTIGO = 17  # "REC" + 16
 
 
+def replay_resumos(caminho_entrada: pathlib.Path) -> list[list[str]]:
+    """Extrai as linhas 'SEG,...' (resumo por segmento) de um dump."""
+    resumos = []
+    with open(caminho_entrada, "r", encoding="utf-8", errors="replace") as f:
+        for linha in f:
+            linha = linha.strip()
+            if not linha.startswith("SEG,"):
+                continue
+            partes = linha.split(",")
+            if len(partes) == TAMANHO_SEG:
+                resumos.append(partes[1:])
+    return resumos
+
+
 def replay_dump(caminho_entrada: pathlib.Path, caminho_saida: pathlib.Path | None) -> int:
     """
-    Converte um dump do gravador (linhas "REC,...") para CSV.
-    Retorna o número de amostras convertidas.
+    Converte um dump do gravador (linhas "REC,..." e "SEG,...") para CSV.
+    As amostras vão para `caminho_saida`; os resumos, se existirem, vão para
+    <mesmo nome>_segmentos.csv. Retorna o número de amostras convertidas.
     """
     if caminho_saida is None:
         caminho_saida = caminho_entrada.with_suffix(".csv")
 
     amostras = []
+    resumos = []
     with open(caminho_entrada, "r", encoding="utf-8", errors="replace") as f:
         for linha in f:
             linha = linha.strip()
-            if not linha.startswith("REC,"):
-                continue
-            partes = linha.split(",")
-            if len(partes) == TAMANHO_NOVO:
-                amostras.append(partes[1:])          # 17 campos, com yaw_real
-            elif len(partes) == TAMANHO_ANTIGO:
-                # Legado (REC + 16): completa yaw_real_deg com yawAbs, que
-                # aproxima o rumo real quando não há inércia registrada.
-                row = partes[1:]
-                row.insert(8, row[4])
-                amostras.append(row)
+            if linha.startswith("REC,"):
+                partes = linha.split(",")
+                if len(partes) == TAMANHO_NOVO:
+                    amostras.append(partes[1:])          # 17 campos, com yaw_real
+                elif len(partes) == TAMANHO_ANTIGO:
+                    # Legado (REC + 16): completa yaw_real_deg com yawAbs, que
+                    # aproxima o rumo real quando não há inércia registrada.
+                    row = partes[1:]
+                    row.insert(8, row[4])
+                    amostras.append(row)
+                else:
+                    continue
+            elif linha.startswith("SEG,"):
+                partes = linha.split(",")
+                if len(partes) == TAMANHO_SEG:
+                    resumos.append(partes[1:])
             else:
                 continue
 
@@ -419,6 +486,17 @@ def replay_dump(caminho_entrada: pathlib.Path, caminho_saida: pathlib.Path | Non
         escritor = csv.writer(f)
         escritor.writerow(CABECALHO_CSV)
         escritor.writerows(amostras)
+
+    if resumos:
+        base = str(caminho_saida)
+        if base.lower().endswith(".csv"):
+            base = base[:-4]
+        saida_seg = pathlib.Path(base + "_segmentos.csv")
+        with open(saida_seg, "w", newline="", encoding="utf-8") as f:
+            escritor = csv.writer(f)
+            escritor.writerow(CABECALHO_SEGMENTOS)
+            escritor.writerows(resumos)
+        print(f"[replay] {len(resumos)} resumos de segmento -> {saida_seg}")
 
     print(f"[replay] {len(amostras)} amostras convertidas")
     print(f"[replay] CSV: {caminho_saida}")

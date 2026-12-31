@@ -14,7 +14,7 @@ Este projeto consiste em uma plataforma robótica móvel de tração diferencial
 
 A versão ativa do firmware (**Versão 5**, baseline funcional V4) opera com:
 * **Conectividade Sem Fio e Telemetria em Tempo Real:** Wi-Fi Station, WebSocket Server com telemetria adaptativa (20 Hz em movimento / 2 Hz parado) e Dashboard Web embarcado em memória flash (servido em `http://robo.local/`), permitindo visualização de gráficos de alta frequência e disparo remoto sem cabos.
-* **Rede Fora do Laço de Controle:** a publicação de telemetria (WebSocket e ESP-NOW) roda em uma tarefa dedicada no core 0; o laço de controle apenas enfileira pacotes (`agendarTelemetria()`, sem espera) e nunca bloqueia no enlace. Se a fila encher, amostras de monitoração são descartadas — nunca se espera pelo peer. Um mutex serializa o acesso ao servidor Web/WebSocket.
+* **Rede Fora do Laço de Controle:** a publicação de telemetria (WebSocket e ESP-NOW) e a transmissão do dump rodam em uma tarefa dedicada no core 0; o laço de controle apenas enfileira pacotes (`agendarTelemetria()`) e linhas de dump (`enfileirarDumpLinha()`, uma por vez, sem espera) e nunca bloqueia no enlace. Se a fila de telemetria encher, amostras de monitoração são descartadas - nunca se espera pelo peer; se a fila de dump encher, o `loop()` tenta a mesma linha no ciclo seguinte. Um mutex serializa o acesso ao servidor Web/WebSocket e o limite `MAX_WS_CLIENTS = 3` recusa clientes excedentes. Os comandos remotos de WebSocket e ESP-NOW entram em uma fila única (`fila_comandos.h`), com STOP em flag prioritária que limpa comandos pendentes anteriores; enquanto há dump ativo/pendente, `start`, `reta`, `pivo`, `reset` e novo `dump` são recusados.
 * **Gateway ESP-NOW:** Suporte a um microcontrolador auxiliar ESP32 para transmissão de telemetria sem necessidade de ponto de acesso Wi-Fi.
 * **Periféricos de Silício Dedicados:** **MCPWM** (50 Hz / resolução de $1\,\mu\text{s}$) e **PCNT** (decodificação de quadratura 4x por hardware com filtro anti-glitch de 1000 ns).
 * **Compensação Dinâmica de Zona Morta:** Feedforward proporcional à velocidade, derivado da curva PWM×RPM medida em bancada e corrigido pelo fator de carga do robô no solo (`CURVA_FATOR_CARGA = 0.80`), vencendo o atrito estático já na partida.
@@ -95,8 +95,9 @@ A estrutura ativa reside em [`firmware_robo2wd_v5/`](../firmware_robo2wd_v5/):
 * **[`motor_control_mcpwm.h`](../firmware_robo2wd_v5/motor_control_mcpwm.h):** Gerador determinístico de PWM a 50 Hz com resolução de $1\,\mu\text{s}$ via timer de 1 MHz.
 * **[`encoder_reader_pcnt.h`](../firmware_robo2wd_v5/encoder_reader_pcnt.h):** Decodificador de pulsos com filtro anti-glitch de 1000 ns e filtro exponencial de velocidade (EMA).
 * **[`pid_controller.h`](../firmware_robo2wd_v5/pid_controller.h):** Controlador PID com anti-windup e feedforward proporcional à velocidade, obtido por interpolação da curva PWM×RPM medida em bancada (`diag_motor_curve`) e corrigido pelo fator de carga (`CURVA_FATOR_CARGA`).
-* **`telemetry_recorder.h`:** Gravador de telemetria em RAM (1700 amostras a 20 Hz, 85 s, 40 bytes por amostra), com dump por Serial (`d`) ou via WebSocket/ESP-NOW (`dump`). Permite testar o robô no solo sem cabo.
-* **`espnow_link.h`:** Enlace ESP-NOW com o gateway ESP32. Envia a telemetria em JSON (20 Hz em movimento / 2 Hz parado) e recebe comandos de texto. Compatível com ESP-IDF v4 e v5. O dump do gravador é devolvido pelo canal que recebeu o pedido.
+* **`telemetry_recorder.h`:** Gravador de telemetria em RAM (1700 amostras a 20 Hz, 85 s, 40 bytes por amostra), com resumos `SEG` por segmento (retas e pivôs) e dump por Serial (`d`) ou via WebSocket/ESP-NOW (`dump`). Permite testar o robô no solo sem cabo.
+* **`fila_comandos.h`:** Fila FIFO única de comandos remotos (WebSocket e ESP-NOW), com parser de texto comum (`comandoDeTexto`, nomes longos e atalhos, parâmetro para `vbat`), contador de descartes por overflow e flag dedicada de STOP. STOP é consumido antes da fila e limpa comandos anteriores; comandos posteriores permanecem. Código C++ puro, testado em `tests/native/test_fila_comandos.cpp`.
+* **`espnow_link.h`:** Enlace ESP-NOW com o gateway ESP32. Envia a telemetria em JSON (20 Hz em movimento / 2 Hz parado) e recebe comandos de texto, registrando-os na `FilaComandos` compartilhada. Compatível com ESP-IDF v4 e v5. O dump do gravador é devolvido pelo canal que recebeu o pedido, transmitido pela tarefa de rede.
 * **`firmware_robo2wd_v5.ino`:** Máquina de estados não-bloqueante (`ESTADO_AGUARDO_INICIO`, `ESTADO_EXECUTANDO_TRAJETORIA`, `ESTADO_CONCLUIDO`, `ESTADO_EMERGENCIA`), perfil trapezoidal, fusão sensorial IMU + Encoders e dispatch centralizado de comandos.
 
 ### 4.2 Dinâmica do Perfil Trapezoidal
@@ -159,9 +160,9 @@ O robô grava telemetria em RAM a 20 Hz (1700 amostras, 85 s) — ideal para tes
 
 | Origem | Colunas | Observações |
 | :--- | :--- | :--- |
-| Dump do gravador (`d`/`dump`) e *replay* (`robo_ws_logger.py --replay`) | 16 | `timestamp_ms,estado,lado,yaw_deg,yaw_abs_deg,yaw_odom_deg,diverg_deg,gyro_bias_dps,rpm_esq,rpm_dir,ticks_esq,ticks_dir,ticks_alvo,pwm_esq_us,pwm_dir_us,rpm_alvo` |
-| Logger WS (`robo_ws_logger.py`) | 16 | mesmo esquema do dump |
-| Gateway ESP-NOW (`gateway_espnow.py`) | 17 | acrescenta `total_lados` |
+| Dump do gravador (`d`/`dump`) e *replay* (`robo_ws_logger.py --replay`) | 17 | `timestamp_ms,estado,lado,yaw_deg,yaw_abs_deg,yaw_odom_deg,diverg_deg,gyro_bias_dps,yaw_real_deg,rpm_esq,rpm_dir,ticks_esq,ticks_dir,ticks_alvo,pwm_esq_us,pwm_dir_us,rpm_alvo`; o dump também traz linhas `SEG` (resumos por segmento) e o *replay* as separa em `<saida>_segmentos.csv` |
+| Logger WS (`robo_ws_logger.py`) | 17 | mesmo esquema do dump |
+| Gateway ESP-NOW (`gateway_espnow.py`) | 17 | acrescenta `total_lados` (sem `yaw_real_deg`) |
 | Dashboard (botão DOWNLOAD CSV) | 19 | acrescenta `totalLados`, `yawReal`, `inercia` |
 
 O **dump do gravador é o registro de referência** do teste no solo; os demais existem para acompanhamento e trazem colunas próprias.
@@ -169,12 +170,12 @@ O **dump do gravador é o registro de referência** do teste no solo; os demais 
 ### 5.4 Operação via ESP-NOW (Gateway ESP32)
 > **Hardware validado:** um **ESP32 clássico** (ESP-WROOM-32, fqbn `esp32:esp32:esp32`, porta `COM18`). O ESP32-S3 era o plano original, mas a placa apresentou defeito e não chegou a ser usado. O código é de placa genérica e roda em qualquer ESP32.
 1. Grave `gateway_espnow/gateway_espnow.ino` no ESP32 auxiliar e anote o MAC impresso no Serial.
-2. Ajuste `ESPNOW_CHANNEL` em **`gateway_espnow/gateway_espnow.ino`** — quem fixa o canal é o gateway (o robô usa o canal da interface associada; não existe mais macro de canal no `config.h` do robô).
+2. O gateway varre automaticamente os canais 1–13 e trava no canal em que recebe a telemetria do robô (o robô usa o canal da interface associada, que segue o AP); `ESPNOW_CHANNEL` é apenas o canal inicial da busca. Se o enlace ficar mudo por 6 s, o gateway volta a varrer.
 3. Conecte o gateway ao PC e execute a ponte:
    ```
    python robo_monitor/gateway_espnow.py --port COM18 --csv telemetria_espnow.csv
    ```
-4. No prompt da ponte, envie `start`, `stop`, `pause`, `reset` ou `dump`. A telemetria chega em `TELEM:{json}` e é gravada em CSV.
+4. No prompt da ponte, envie `start`, `stop`, `pause`, `reset`, `dump`, `reta`, `retare`, `pivo`, `pivo360`, `pivo360r` ou `vbat <tensão>`. A telemetria chega em `TELEM:{json}` e é gravada no CSV (`--csv`); o dump (`REC`/`SEG`/marcadores) vai para `<csv>_dump.txt`, pronto para `robo_ws_logger.py --replay`. O gateway aprende o MAC do robô e envia comandos em unicast com ACK/retentativas.
 
 ---
 
@@ -249,6 +250,31 @@ arduino-cli compile --fqbn esp32:esp32:esp32 \
 confirmado no chip após a mudança ("Calibragem carregada da NVS").
 
 ---
+
+## Atualizações Recentes (30/12/2026 — item 9: telemetria e comandos)
+
+### Firmware
+- **Fila de comandos única (`fila_comandos.h`):** WebSocket e ESP-NOW depositam na mesma `FilaComandos`; o `loop()` é o único consumidor (um comando por ciclo). Removidos `_newCommand`, `_lastCmd`, `_lastParam`, `sendRaw`, `hasNewCommand` e o slot único do ESP-NOW.
+- **STOP prioritário:** flag dedicada consumida antes da fila; limpa comandos enfileirados antes dele (um `start` antigo não roda após o `stop`) e é aceito mesmo com a fila cheia. Comandos posteriores ao STOP permanecem.
+- **Dump fora da tarefa de controle:** o `loop()` apenas formata e enfileira uma linha por vez (`processarDumpRemoto` → `enfileirarDumpLinha`); a tarefa de rede transmite via WebSocket ou pelo hook ESP-NOW (`setHookDumpEspNow`), com a mesma cadência de antes (WS 1 linha a cada 5 ms; ESP-NOW 100 ms/linha). Se a fila de dump (profundidade 2) estiver cheia, a mesma linha é tentada no ciclo seguinte, sem bloqueio.
+- **Proteção do dump:** enquanto houver dump ativo/pendente, `start`, `reta`, `pivo`, `reset` e novo `dump` são recusados (e o `d` serial avisa para aguardar).
+- **Limite e diagnóstico:** `MAX_WS_CLIENTS = 3` (excedentes são desconectados e contados); relatório de rede a cada 60 s no Serial com `[NET] telem descartadas=... json truncados=... dump recusas=... fila telem max=... clientes=... ws recusados=... stack min=... palavras`.
+- **Memória:** `CMD_PARAM_MAX = 24 B`; fila de dump no heap (profundidade 2, `TELEM_LINHA_MAX = 160`); buffer de linha do dump na pilha do `loop()`. Compilação no core 3.1.2: 1.164.416 B de flash (88%), 124.552 B de RAM (38%).
+
+### Gravação e validação em bancada (30/12/2026)
+- Firmware gravado pela COM4 (ESP32-D0WD-V3, MAC `34:94:54:f0:4e:cc`), boot conferido pelo Serial (IMU BMI160, Wi-Fi `192.168.0.103`, HTTP/WS ativos).
+- Via WebSocket, sem cabo: limite de clientes (com dashboard aberto, 2 conexões extras aceitas e a 3ª recusada); rajada `start`+`stop` (parou em seguida, sem `start` residual); dump completo (`[SEG]`/cabeçalho/`[REC] Dump concluido.`); recusa de `start` e de `dump` duplicado durante o dump; `start`/`stop` aceitos após o término.
+- **Quadrado completo:** `CONCLUIDO` em 21,65 s; retas `499,2 / 500,5 / 499,8 / 499,5 mm`; pivôs `90,0° / 90,8° / 91,1° / 89,4°`; `yawReal = 350,8°` (erro −9,2°), `yawOdom = 356,9°`, divergência final −22,6°, fechamento estimado ~54,5 mm; dump com 413 linhas `REC` + 8 `SEG` (status 0). Logs em `robo_monitor/logs/quadrado_20261230_181204/`.
+
+### ESP-NOW validado em bancada (30/12/2026, gateway na COM5)
+- **Robô:** `WIFI_PS_NONE` desativa o modem sleep; JSON ESP-NOW em formato completo (~235 B) com fallback reduzido (todos os campos do CSV, ≤ 249 B) e `sendTelemetry()` nunca trunca o payload.
+- **Gateway:** aprende o MAC do robô pela telemetria, envia comandos em unicast com ACK (até 5 tentativas, 120 ms), usa broadcast só como fallback, varre automaticamente os canais 1–13 (o AP pode mudar de canal) e serializa as escritas na Serial com mutex.
+- **Resultados:** 5/5 ciclos `start`/`stop` via gateway (todos pararam), rajada `start`+`stop` terminou em `CONCLUIDO`, telemetria JSON 27/27 válida gravada em CSV (17 colunas), dump via ESP-NOW com 13 `REC` + 1 `SEG` + marcadores salvo em `<csv>_dump.txt` e replay conferido. Compilação: 1.164.660 B de flash (88%) / 124.552 B de RAM (38%) no robô; 896.024 B no gateway. Logs em `robo_monitor/logs/espnow_gateway_20261230/`.
+- **Quadrado completo via ESP-NOW (30/12/2026):** `CONCLUIDO` em 20,98 s; retas `499,3 / 499,6 / 500,6 / 498,8 mm`; pivôs `90,5 / 90,2 / 90,6 / 90,8°`; `yawReal = 353,18°` (erro −6,82°), `yawOdom = 349,51°`, divergência final −14,70°; fechamento 53,7 mm (soma vetorial) / 77,3 mm (integração `REC`); bateria 7,47–7,64 V; dump 388 `REC` (17 colunas) + 8 `SEG` (status 0) em 42,07 s com replay OK; telemetria JSON 303/303 válida (~14,4 Hz efetivos em movimento — broadcast sem ACK perde ~26% dos pacotes, sem afetar comandos/dump). Logs em `robo_monitor/logs/quadrado_espnow_20261230_185354/`.
+
+### Testes
+- 5 suítes nativas (`test_cinematica.cpp`, `test_pivo.cpp`, `test_fusao.cpp`, `test_recorder.cpp`, `test_fila_comandos.cpp`) e 38 testes Python (1 skip), todos verdes.
+- Pendente de bancada: queda/reconexão do AP em campo.
 
 ## 📄 Atualizações Recentes (27/11/2026 — frenagem ativa)
 

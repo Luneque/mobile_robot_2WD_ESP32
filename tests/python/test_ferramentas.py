@@ -9,6 +9,8 @@ Rode com:
     python -m unittest discover -s tests/python -v
 """
 import csv
+import io
+import json
 import glob
 import os
 import pathlib
@@ -89,6 +91,92 @@ class TestReplayDump(unittest.TestCase):
         self.assertEqual(self.linhas[1][:8] + self.linhas[1][9:], recs[0][1:])
         self.assertEqual(self.linhas[-1][:8] + self.linhas[-1][9:], recs[-1][1:])
         self.assertEqual(self.linhas[1][8], recs[0][4], "yaw_real deve espelhar yawAbs no legado")
+
+
+
+class TestResumoSegmentos(unittest.TestCase):
+    """Etapa 3: resumos por segmento no replay e no logger remoto."""
+
+    def test_replay_grava_resumos_em_arquivo_separado(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            entrada = pathlib.Path(tmp) / "dump.txt"
+            entrada.write_text(
+                "REC,1000,RETA,1,10.00,40.00,35.00,5.00,0.000,45.00,"
+                "10.0,10.0,100,100,1000,1200,1200,20.0\n"
+                "SEG,2000,1,reta,1000,1500,2000,100,120,100,120,"
+                "45.00,45.50,0.50,7.80,0\n",
+                encoding="utf-8",
+            )
+            saida = pathlib.Path(tmp) / "replay.csv"
+            n = robo_ws_logger.replay_dump(entrada, saida)
+            self.assertEqual(n, 1)
+
+            with open(saida, newline="", encoding="utf-8") as f:
+                amostras = list(csv.reader(f))
+            self.assertEqual(len(amostras[0]), 17, "CSV de amostras mudou de colunas")
+            self.assertEqual(len(amostras), 2)
+
+            seg = pathlib.Path(tmp) / "replay_segmentos.csv"
+            self.assertTrue(seg.exists(), "resumo não foi gravado")
+            with open(seg, newline="", encoding="utf-8") as f:
+                linhas = list(csv.reader(f))
+            self.assertEqual(len(linhas[0]), 15, "cabeçalho do resumo")
+            self.assertEqual(len(linhas), 2)
+            self.assertEqual(linhas[1][0], "2000")
+            self.assertEqual(linhas[1][1], "1")
+            self.assertEqual(linhas[1][2], "reta")
+            self.assertEqual(linhas[1][3:6], ["1000", "1500", "2000"])
+            self.assertEqual(linhas[1][6:10], ["100", "120", "100", "120"])
+            self.assertEqual(linhas[1][10:15], ["45.00", "45.50", "0.50", "7.80", "0"])
+
+    def test_replay_sem_resumo_nao_cria_arquivo(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            entrada = pathlib.Path(tmp) / "dump.txt"
+            entrada.write_text(
+                "REC,1000,RETA,1,10.00,40.00,35.00,5.00,0.000,45.00,"
+                "10.0,10.0,100,100,1000,1200,1200,20.0\n",
+                encoding="utf-8",
+            )
+            saida = pathlib.Path(tmp) / "replay.csv"
+            robo_ws_logger.replay_dump(entrada, saida)
+            self.assertFalse((pathlib.Path(tmp) / "replay_segmentos.csv").exists(),
+                             "não deveria criar resumo sem linhas SEG")
+
+    def test_resumo_linha_mapeia_as_chaves(self):
+        linha = robo_ws_logger.resumo_linha({
+            "rs": 2000, "rl": 3, "rtype": 1, "rti": 1000, "rtc": 1500, "rte": 2000,
+            "rc1": 10, "rc2": 20, "re1": 30, "re2": 40,
+            "ryc": 1.0, "rye": 2.0, "ri": 1.0, "rv": 7.5, "rst": 1,
+        })
+        self.assertEqual(linha, ["2000", "3", "1", "1000", "1500", "2000",
+                                "10", "20", "30", "40", "1.0", "2.0", "1.0",
+                                "7.5", "1"])
+
+    def test_logger_grava_resumo_uma_vez_por_ts(self):
+        logger = object.__new__(robo_ws_logger.RoboLogger)
+        buf_seg = io.StringIO()
+        logger._escritor_seg = csv.writer(buf_seg)
+        logger._escritor_seg.writerow(robo_ws_logger.CABECALHO_SEGMENTOS)
+        logger._arquivo_seg = buf_seg
+        logger._ultimo_resumo_ts = 0
+        buf_csv = io.StringIO()
+        logger._escritor_csv = csv.writer(buf_csv)
+        logger._arquivo_csv = buf_csv
+        logger.total_pacotes = 0
+
+        base = {
+            "ts": 1, "st": "CONCLUIDO", "sd": 1, "of": 4,
+            "rs": 5000, "rl": 1, "rtype": 0, "rti": 1000, "rtc": 1500, "rte": 2000,
+            "rc1": 100, "rc2": 120, "re1": 100, "re2": 120,
+            "ryc": 45.0, "rye": 45.5, "ri": 0.5, "rv": 7.8, "rst": 0,
+        }
+        logger._processar_mensagem(json.dumps(base))
+        logger._processar_mensagem(json.dumps(base))   # duplicata: ignorada
+        self.assertEqual(buf_seg.getvalue().count("\n"), 2, "esperado header + 1 resumo")
+
+        base2 = dict(base, rs=6000, rte=2500)
+        logger._processar_mensagem(json.dumps(base2))
+        self.assertEqual(buf_seg.getvalue().count("\n"), 3, "novo resumo deveria gravar")
 
 
 class TestConsistenciaDeFormato(unittest.TestCase):
@@ -205,8 +293,12 @@ class TestDashboardJS(unittest.TestCase):
 
     def test_dashboard_mostra_concluido_sem_lado_extra(self):
         js = self._js_do_dashboard()
-        self.assertIn("d.st === 'CONCLUIDO'", js)
-        self.assertIn("? 'Concluído' : 'Lado '+d.sd+' de '+d.of", js)
+        self.assertIn("rotularSegmento", js)
+        self.assertIn("rotularSegmento(d.st, d.sd, d.of)", js)
+        self.assertIn("st === 'CONCLUIDO'", js)
+        self.assertIn("st === 'EMERGENCIA' || st === 'FALHA'", js)
+        # Não pode exibir o lado interno (5) no estado final.
+        self.assertNotIn("? 'Concluído' : 'Lado '+d.sd+' de '+d.of", js)
 
     def test_mapa_usa_o_rumo_real(self):
         # O rastro do mapa tem de usar yawReal (corte + inercia). Com yawAbs o
@@ -221,16 +313,39 @@ class TestDashboardJS(unittest.TestCase):
         self.assertIn("yawParaRumo(rumoReal)", corpo,
                       "mapa nao esta integrando o rumo real")
 
-    def test_stop_via_ws_seta_a_flag(self):
-        # O ramo "stop" gravava _lastCmd sem setar _newCommand, e o dispatch
-        # central so' consome comando quando hasNewCommand() e' true: a parada
-        # remota pelo WebSocket morria ali (revisao de engenharia, item 2.1).
+    def test_stop_via_ws_usa_fila_de_comandos(self):
+        # Item 9: comandos WS e ESP-NOW entram na mesma FilaComandos; STOP tem
+        # flag dedicada (nao depende de espaco na fila) e limpa o que veio antes.
         src = (FIRMWARE / "wifi_telemetry.h").read_text(encoding="utf-8")
-        m = re.search(r'\} else if \(cmd == "stop"\) \{(.*?)\}', src, re.S)
-        if m is None:
-            self.fail("nao achei o ramo stop do handler de texto")
-        self.assertIn("_newCommand = true", m.group(1),
-                      "ramo stop precisa setar _newCommand para o dispatch ve-lo")
+        ino = (FIRMWARE / "firmware_robo2wd_v5.ino").read_text(encoding="utf-8")
+        fila = (FIRMWARE / "fila_comandos.h").read_text(encoding="utf-8")
+        self.assertIn("comandoDeTexto(msg, CANAL_WS, cmd)", src)
+        self.assertIn("_filaCmd->registrar(cmd)", src)
+        self.assertNotIn("_newCommand", src,
+                         "slot unico antigo nao pode voltar ao handler WS")
+        self.assertIn("if (c.tipo == 'x')", fila)
+        self.assertIn("sinalizarStop()", fila)
+        self.assertIn("filaComandos.consumirStop()", ino,
+                      "loop deve consumir STOP antes da fila")
+        self.assertNotIn("hasNewCommand", ino)
+
+    def test_dump_remoto_nao_escreve_no_ws_pelo_loop(self):
+        # Item 9: o loop so enfileira linhas de dump; a tarefa de rede e' a
+        # unica dona do WebSocket/ESP-NOW.
+        ino = (FIRMWARE / "firmware_robo2wd_v5.ino").read_text(encoding="utf-8")
+        self.assertNotIn("wirelessTelem.sendRaw", ino)
+        self.assertIn("wirelessTelem.enfileirarDumpLinha", ino)
+        self.assertIn("processarDumpRemoto", ino)
+        self.assertIn("wirelessTelem.setHookDumpEspNow", ino)
+        self.assertIn("espnow.setFilaComandos(&filaComandos)", ino)
+
+    def test_espnow_usa_a_mesma_fila_de_comandos(self):
+        src = (FIRMWARE / "espnow_link.h").read_text(encoding="utf-8")
+        self.assertIn("setFilaComandos", src)
+        self.assertIn("comandoDeTexto(cmd, CANAL_ESPNOW, c)", src)
+        self.assertIn("_fila->registrar(c)", src)
+        self.assertNotIn("hasCommand", src,
+                         "slot unico de comando ESP-NOW nao pode voltar")
 
     def test_dashboard_tem_botao_de_stop(self):
         html = (FIRMWARE / "wifi_telemetry.h").read_text(encoding="utf-8")
@@ -238,22 +353,24 @@ class TestDashboardJS(unittest.TestCase):
 
     def test_dashboard_tem_diagnostico_de_pivo_360(self):
         html = (FIRMWARE / "wifi_telemetry.h").read_text(encoding="utf-8")
+        fila = (FIRMWARE / "fila_comandos.h").read_text(encoding="utf-8")
         self.assertIn('id="btnPivo360"', html)
         self.assertIn("sendCmd('q')", html)
-        self.assertIn('cmd == "pivo360"', html)
+        self.assertIn('strcmp(tok, "pivo360") == 0', fila)
         self.assertIn('id="btnPivo360Horario"', html)
         self.assertIn("sendCmd('w')", html)
-        self.assertIn('cmd == "pivo360r"', html)
+        self.assertIn('strcmp(tok, "pivo360r") == 0', fila)
 
     def test_dashboard_tem_reta_diagnostica_em_re(self):
         html = (FIRMWARE / "wifi_telemetry.h").read_text(encoding="utf-8")
         ino = (FIRMWARE / "firmware_robo2wd_v5.ino").read_text(encoding="utf-8")
+        fila = (FIRMWARE / "fila_comandos.h").read_text(encoding="utf-8")
         self.assertIn('id="btnRetaRe"', html)
         self.assertIn("sendCmd('b')", html)
-        self.assertIn('cmd == "retare"', html)
+        self.assertIn('strcmp(tok, "retare") == 0', fila)
         self.assertIn('case \'b\': cmdTxt = "retare"', ino)
-        self.assertIn('targetRpmM1 = g_sentidoReta * rpmTrapezio', ino)
-        self.assertIn('targetRpmM2 = g_sentidoReta * rpmTrapezio', ino)
+        self.assertIn('aplicarTrimRpm(g_sentidoReta * rpmTrapezio, TRIM_RODA_M1)', ino)
+        self.assertIn('aplicarTrimRpm(g_sentidoReta * rpmTrapezio, TRIM_RODA_M2)', ino)
 
     def test_dashboard_exporta_yaw_odom_final_com_inercia(self):
         html = (FIRMWARE / "wifi_telemetry.h").read_text(encoding="utf-8")
@@ -285,6 +402,78 @@ class TestDashboardJS(unittest.TestCase):
         for trecho in ("ESTADOS_GRAFICO", "ultimoEstadoGraf", "tInicioExecGraf",
                        "if (ESTADOS_GRAFICO.includes(d.st))"):
             self.assertIn(trecho, js, "filtro de amostras ociosas sem " + trecho)
+
+
+class TestEspNowLimitesEGateway(unittest.TestCase):
+    """Correcoes do enlace ESP-NOW: JSON sem truncar, modem sleep, gateway."""
+
+    def test_espnow_telemetria_cabe_no_limite_sem_truncar(self):
+        # JSON grande demais era cortado em 249 bytes e virava JSON invalido
+        # no gateway (CSV vazio). O firmware precisa ter o fallback reduzido
+        # e o enlace nao pode mais truncar silenciosamente.
+        ino = (FIRMWARE / "firmware_robo2wd_v5.ino").read_text(encoding="utf-8")
+        link = (FIRMWARE / "espnow_link.h").read_text(encoding="utf-8")
+        self.assertIn("ESPNOW_MAX_PAYLOAD - 1", ino)
+        self.assertIn("if (n > 0 && n > LIMITE)", ino)
+        self.assertIn("if (n > 0 && n <= LIMITE)", ino)
+        self.assertNotIn("n = ESPNOW_MAX_PAYLOAD - 1", link,
+                         "enlace voltou a truncar o JSON no meio")
+
+    def test_espnow_desativa_modem_sleep_e_gateway_usa_unicast(self):
+        link = (FIRMWARE / "espnow_link.h").read_text(encoding="utf-8")
+        gw = (RAIZ / "gateway_espnow" / "gateway_espnow.ino").read_text(encoding="utf-8")
+        self.assertIn("WIFI_PS_NONE", link)
+        self.assertIn("robotMAC", gw)
+        self.assertIn("MAX_TENTATIVAS", gw)
+        self.assertIn("esp_now_add_peer", gw)
+
+    def test_fusao_ativa_e_realimenta_erro_de_rumo_na_reta(self):
+        # Item 3 da analise de 30/12/2026: filtro complementar sai do modo
+        # sombra e o erro de rumo da reta passa a usar o rumo fundido.
+        config = (FIRMWARE / "config.h").read_text(encoding="utf-8")
+        ino = (FIRMWARE / "firmware_robo2wd_v5.ino").read_text(encoding="utf-8")
+        self.assertRegex(config, r"#define\s+FUSAO_SENSORIAL_ATIVA\s+1\b")
+        self.assertIn("g_yawStartGlobal = yawGlobalAtivo()", ino)
+        self.assertIn("normalizarAngulo180(yawGlobalAtivo() - g_yawStartGlobal)", ino)
+
+    def test_espnow_telemetria_em_unicast_para_o_gateway(self):
+        # Item 7 da analise de 30/12/2026: telemetria deixa de ser broadcast
+        # (sem ACK) e passa a usar o MAC do gateway em unicast.
+        config = (FIRMWARE / "config.h").read_text(encoding="utf-8")
+        self.assertRegex(
+            config,
+            r"#define\s+ESPNOW_GATEWAY_MAC\s+\{0x3C,\s*0x71,\s*0xBF,\s*0x9D,\s*0x54,\s*0x68\}")
+
+    def test_reconhece_linhas_de_dump(self):
+        for linha in ("REC,1000,RETA,1", "SEG,2000,1,reta",
+                      "[SEG] Resumos de segmento", "ts_ms,lado,tipo",
+                      "[REC] Dump concluido."):
+            self.assertTrue(gateway_espnow.eh_linha_de_dump(linha), linha)
+        self.assertFalse(gateway_espnow.eh_linha_de_dump('{"ts":1}'))
+
+    def test_salva_dump_em_arquivo_e_telemetria_no_csv(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            csv_path = pathlib.Path(tmp) / "saida.csv"
+            ponte = gateway_espnow.GatewayPonte("COM0", 115200, csv_path)
+            ponte._abrir_csv()
+            ponte._processar_telem('{"ts":1,"st":"RETA","yawAbs":10.0}')
+            ponte._processar_telem("[SEG] Resumos de segmento")
+            ponte._processar_telem("REC,1000,RETA,1,10.00")
+            ponte._processar_telem("SEG,2000,1,reta")
+            ponte._processar_telem("[REC] Dump concluido.")
+            ponte._csv_file.close()
+            if ponte._dump_file:
+                ponte._dump_file.close()
+            with open(csv_path, newline="", encoding="utf-8") as f:
+                csv_linhas = list(csv.reader(f))
+            self.assertEqual(len(csv_linhas), 2, "CSV deve ter cabecalho + 1 telemetria")
+            self.assertEqual(csv_linhas[1][0], "1")
+            dump_path = pathlib.Path(tmp) / "saida_dump.txt"
+            self.assertTrue(dump_path.exists(), "dump nao foi salvo")
+            dump = dump_path.read_text(encoding="utf-8").splitlines()
+            self.assertIn("REC,1000,RETA,1,10.00", dump)
+            self.assertIn("SEG,2000,1,reta", dump)
+            self.assertIn("[REC] Dump concluido.", dump)
 
 
 class TestFormatStrings(unittest.TestCase):

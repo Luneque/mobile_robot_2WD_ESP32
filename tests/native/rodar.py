@@ -23,7 +23,8 @@ import tempfile
 RAIZ = pathlib.Path(__file__).resolve().parents[2]
 NATIVO = pathlib.Path(__file__).resolve().parent
 FW = RAIZ / "firmware_robo2wd_v5"
-TESTES = ["test_cinematica.cpp", "test_pivo.cpp", "test_recorder.cpp", "test_fusao.cpp"]
+TESTES = ["test_cinematica.cpp", "test_pivo.cpp", "test_recorder.cpp",
+          "test_fusao.cpp", "test_fila_comandos.cpp"]
 
 
 def encontrar_compilador():

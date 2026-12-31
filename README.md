@@ -46,6 +46,7 @@ Teste_car_0/
 │   ├── config.h               # Cinemática, ganhos, limites, Wi-Fi e portas de rede
 │   ├── secrets.h              # Credenciais de rede local (ignorado pelo git)
 │   ├── wifi_telemetry.h       # Driver Wi-Fi, servidor WebSocket e Dashboard HTML PROGMEM
+│   ├── fila_comandos.h        # Fila única de comandos remotos (WS + ESP-NOW), STOP prioritário
 │   ├── motor_control_mcpwm.h  # Driver MCPWM (1 MHz, 50 Hz, 1 us)
 │   ├── encoder_reader_pcnt.h  # Driver PCNT (Quadratura 4x + Filtro EMA)
 │   ├── imu_bmi160.h           # Driver I2C nativo para IMU Bosch BMI160
@@ -107,6 +108,21 @@ Teste_car_0/
 * 📄 **[Roteiro de Validação do Enlace ESP-NOW](docs/ROTEIRO_ESPNOW.md)**
 * 📄 **[Diário de Engenharia](docs/DIARIO_ENGENHARIA.md)**
 * 📄 **[Revisão de Engenharia da V4](docs/REVISAO_ENGENHARIA.md)**
+
+## Atualizações Recentes (30/12/2026 — item 9: telemetria e comandos)
+
+### Firmware
+- **Fila única de comandos (`fila_comandos.h`):** WebSocket e ESP-NOW compartilham a mesma fila FIFO; `stop` tem flag prioritária que limpa comandos pendentes anteriores, e o `loop()` é o único consumidor. Removidos os slots únicos `_newCommand`/`_lastCmd` e `sendRaw`.
+- **Dump remoto fora do `loop()`:** o laço apenas enfileira linhas; a tarefa de rede transmite via WebSocket ou ESP-NOW (hook), sem concorrência de socket. `start`/`reta`/`pivo`/`reset`/`dump` são recusados durante um dump ativo.
+- **Limites e diagnóstico:** `MAX_WS_CLIENTS = 3`, contadores de telemetria descartada, JSON truncado, recusas de dump, pico de fila, clientes WS recusados e pico de pilha da tarefa, publicados a cada 60 s no Serial (`[NET]`).
+
+### Validação em bancada (30/12/2026, sem cabo, via WebSocket)
+- Firmware gravado pela COM4 (1.164.416 B de flash / 124.552 B de RAM, core 3.1.2); boot OK (IMU, Wi-Fi `192.168.0.103`, HTTP/WS).
+- Limite de 3 clientes WS, rajada `start`+`stop`, dump completo (413 `REC` + 8 `SEG`), recusas durante o dump e retomada confirmados.
+- **Quadrado completo:** `CONCLUIDO` em 21,65 s, retas `499,2–500,5 mm`, pivôs `89,4°–91,1°`, `yawReal = 350,8°` (erro −9,2°), divergência final −22,6°, fechamento estimado ~54,5 mm. Logs em `robo_monitor/logs/quadrado_20261230_181204/`.
+- **ESP-NOW validado (gateway na COM5):** telemetria JSON agora nunca trunca (formato completo com fallback ≤ 249 B), `WIFI_PS_NONE` no robô e gateway com unicast + ACK/retentativas e busca automática de canais 1–13; 5/5 ciclos `start`/`stop`, CSV com 17 colunas, dump via ESP-NOW salvo em `<csv>_dump.txt` e replay conferido.
+- **Quadrado completo via ESP-NOW (30/12/2026):** `CONCLUIDO` em 20,98 s, retas 499,3–500,6 mm, pivôs 90,2°–90,8°, `yawReal = 353,18°` (erro −6,82°), fechamento 53,7–77,3 mm; dump 388 `REC` + 8 `SEG` em 42,07 s com replay OK; logs em `robo_monitor/logs/quadrado_espnow_20261230_185354/`.
+- **Testes:** 5 suítes nativas e 38 testes Python (1 skip), todos verdes.
 
 ## 📄 Atualizações Recentes (27/11/2026 — frenagem ativa)
 

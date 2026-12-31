@@ -1,6 +1,6 @@
 # TODO — Projeto Robô 2WD (Teste_car_0)
 
-A lista de tarefas abaixo foi revisada originalmente em **27/11/2026**. O estado inicial da V5 e o teste mais recente do quadrado, realizado em 18/12/2026, estão registrados em [docs/INICIO_V5.md](docs/INICIO_V5.md).
+A lista de tarefas abaixo foi revisada originalmente em **27/11/2026**. O estado da V5 e o teste mais recente do quadrado, realizado em 30/12/2026, estão registrados em [docs/INICIO_V5.md](docs/INICIO_V5.md). O planejamento dos próximos itens (5 a 9) está em [docs/PLANO_MEDIO_PRAZO_ITENS_5_A_9.md](docs/PLANO_MEDIO_PRAZO_ITENS_5_A_9.md).
 
 Legenda de prioridade: **[P1]** bloqueia ou degrada a operação · **[P2]** qualidade/robustez · **[P3]** higiene/evolução.
 
@@ -10,8 +10,10 @@ Legenda de prioridade: **[P1]** bloqueia ou degrada a operação · **[P2]** qua
 
 - **Firmware ativo:** `firmware_robo2wd_v5/` (baseline funcional V4; V5 em desenvolvimento). A V4 está preservada em `legacy/firmware_robo2wd_v4/`.
 - **Core ESP32 obrigatório:** `esp32:esp32@3.1.2` (regra registrada em `docs/INICIO_V5.md` e `docs/MANUAL_TECNICO.md`; `3.3.12` estoura `.dram0.bss`).
-- **Atualização de 27/12/2026:** corrigido feedback positivo na correção de rumo da reta (`sync_corr -= yawError * IMU_KP_YAW_RETA`), adicionadas retentativas/`PMU_STATUS` em `imu_bmi160.h`, calibrados `DIST_RODAS_MM = 111.9f` e `PIVO_ANTECIPACAO_GRAUS = 5.7f`, e revertido temporariamente `pid_controller.h` para a curva média da V4. No quadrado via WebSocket (bateria baixa 7,10–7,20 V), a divergência caiu de `79,23°` para `18,40°` (`yawAbs 357,66°`, pivôs `89,00°–90,75°`). **Próximo passo:** recarregar a bateria 100%, repetir o quadrado e atualizar os testes nativos que usam `DIST_RODAS_MM` / `PIVO_ANTECIPACAO_GRAUS`.
-- **Últimos testes em solo válidos** (27/11/2026, bateria ~7,7–8,0 V):
+- **Atualização de 30/12/2026 (itens 9 e 5 do plano de médio prazo):** item 9 concluído — `fila_comandos.h` (fila FIFO WebSocket+ESP-NOW, STOP prioritário que limpa comandos anteriores), dump remoto enfileirado pelo `loop()` e transmitido pela tarefa de rede, limite `MAX_WS_CLIENTS = 3`, contadores de diagnóstico (descartes/truncamentos/recusas/pico de fila/stack) no Serial a cada 60 s. Firmware gravado pela COM4 e validado sem cabo via WebSocket: limite de clientes, rajada `start`+`stop`, dump completo (recusas durante o dump) e **quadrado completo** em 30/12/2026 (bateria 7,90–8,09 V): `CONCLUIDO` em 21,65 s, retas `499,2–500,5 mm`, pivôs `89,4°–91,1°`, `yawReal = 350,8°` (erro `−9,2°`), divergência final `−22,6°`, fechamento estimado `~54,5 mm`; dump com 413 `REC` + 8 `SEG` (status 0). Compilação: 1.164.416 B de flash / 124.552 B de RAM. **ESP-NOW validado em 30/12/2026** (gateway na COM5): telemetria JSON no limite de 249 B sem truncar, gateway em unicast com ACK/retentativas e busca automática de canal, `WIFI_PS_NONE` no robô, `gateway_espnow.py` salvando dump em `<csv>_dump.txt` e reconhecendo `REC`/`SEG`/marcadores; 5/5 ciclos `start`/`stop`, CSV com 17 colunas e dump com replay conferido; 38 testes Python (1 skip) e 5 suítes nativas verdes. **Quadrado completo via ESP-NOW em 30/12/2026:** `CONCLUIDO` em 20,98 s, retas 499,3–500,6 mm, pivôs 90,2°–90,8°, `yawReal = 353,18°` (erro −6,82°), divergência final −14,70°, fechamento 53,7 mm (soma vetorial) / 77,3 mm (integração REC); dump 388 `REC` + 8 `SEG` em 42,07 s com replay OK; telemetria JSON 303/303 válida (~14,4 Hz efetivos em movimento, broadcast sem ACK). Logs em `robo_monitor/logs/quadrado_espnow_20261230_185354/`. **Próximo passo:** item 5 (missões parametrizáveis); pendente apenas queda/reconexão do AP em campo.
+- **Atualização de 27/12/2026:** corrigido feedback positivo na correção de rumo da reta (`sync_corr -= yawError * IMU_KP_YAW_RETA`), adicionadas retentativas/`PMU_STATUS` em `imu_bmi160.h`, calibrados `DIST_RODAS_MM = 111.9f` e `PIVO_ANTECIPACAO_GRAUS = 5.7f`, e revertido temporariamente `pid_controller.h` para a curva média da V4. No quadrado via WebSocket (bateria baixa 7,10–7,20 V), a divergência caiu de `79,23°` para `18,40°` (`yawAbs 357,66°`, pivôs `89,00°–90,75°`).
+- **Último quadrado validado (30/12/2026, via WebSocket, bateria 7,90–8,09 V, V5 pós-item 9):** lados `499,2 / 500,5 / 499,8 / 499,5 mm` (alvo 500 mm), pivôs `90,0° / 90,8° / 91,1° / 89,4°` (alvo 90°), `yawReal = 350,8°` (erro −9,2°), `yawOdom = 356,9°`, `yawAbs = 334,3°`, divergência final −22,6°, fechamento estimado ~54,5 mm; logs em `robo_monitor/logs/quadrado_20261230_181204/`.
+- **Testes em solo anteriores válidos** (27/11/2026, bateria ~7,7–8,0 V):
 
   | Métrica | Valor | Alvo |
   | :--- | :---: | :---: |
@@ -25,7 +27,7 @@ Legenda de prioridade: **[P1]** bloqueia ou degrada a operação · **[P2]** qua
 - **Últimos testes (27/11, frenagem espelhada + pulso 60 ms, bateria 7,83 V):** lados 499,2 mm, pivôs 92,2°, fechamento 55,8 mm; deslizamento da reta ~3 mm, salto de yaw no corte ~0,3°.
 - **Working tree:** frenagem ativa e documentação prontas para commit (27/11).
 - **Branch:** `main`.
-- **Testes:** 16 + 17 testes nativos (`test_cinematica.cpp`, `test_pivo.cpp`, `test_recorder.cpp`), mais 22 asserções em `test_perfil.cpp`, e 20 Python, todos verdes.
+- **Testes (30/12/2026):** 5 suítes nativas (`test_cinematica.cpp` 17, `test_pivo.cpp` 17, `test_fusao.cpp` 16, `test_recorder.cpp` e `test_fila_comandos.cpp`), e 34 testes Python (1 skip), todos verdes; compilação no core `esp32:esp32@3.1.2` OK.
 
 ---
 

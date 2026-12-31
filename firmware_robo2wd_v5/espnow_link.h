@@ -10,9 +10,13 @@
  *
  * Uso:
  *   EspNowLink link;
+ *   link.setFilaComandos(&fila);        // antes de begin(); a fila e' do .ino
  *   link.begin();                       // no setup()
- *   link.sendTelemetry(json);           // no loop, na taxa configurada
- *   if (link.hasCommand()) cmd = link.getLastCommand();
+ *   link.sendTelemetry(json);           // pela tarefa de rede
+ *
+ * Comandos recebidos sao parseados e depositados na FilaComandos (item 9),
+ * a mesma consumida pelo loop para os comandos do WebSocket. O callback do
+ * ESP-NOW roda em context de tarefa do driver, por isso nao toca no WebSocket.
  */
 
 #ifndef ESPNOW_LINK_H
@@ -25,6 +29,7 @@
 #include <esp_idf_version.h>
 
 #include "config.h"
+#include "fila_comandos.h"
 
 #define ESPNOW_MAX_PAYLOAD   250
 
@@ -37,6 +42,14 @@ public:
         // o dashboard; aqui só garantimos o modo.
         if (WiFi.getMode() == WIFI_OFF) {
             WiFi.mode(WIFI_STA);
+        }
+
+        // Desativa o modem sleep do Wi-Fi: associado ao AP, o ESP32 dormia
+        // entre beacons e descartava comandos ESP-NOW enviados pelo gateway
+        // (broadcast/unicast sem retry no ar). WIFI_PS_NONE mantem o radio
+        // sempre receptivo; o custo de consumo e' aceitavel na bancada.
+        if (esp_wifi_set_ps(WIFI_PS_NONE) == ESP_OK) {
+            Serial.println(F("[ESPNOW] Modem sleep do Wi-Fi desativado (WIFI_PS_NONE)."));
         }
 
         if (esp_now_init() != ESP_OK) {
@@ -93,7 +106,10 @@ public:
     bool sendTelemetry(const char* json) {
         if (!_initOk || !json) return false;
         size_t n = strlen(json);
-        if (n > ESPNOW_MAX_PAYLOAD - 1) n = ESPNOW_MAX_PAYLOAD - 1;
+        // Nunca corta o payload no meio: um JSON truncado e' invalido na
+        // ponta (gateway descartava o CSV inteiro). O chamador garante o
+        // tamanho montando uma versao reduzida quando necessario.
+        if (n == 0 || n > ESPNOW_MAX_PAYLOAD - 1) return false;
         // Envia exatamente n bytes. O limite do ESP-NOW e' ESP_NOW_MAX_DATA_LEN
         // (250); enviar n+1 estourava quando o JSON tinha 250 bytes, e o
         // terminador extra era descartado na ponta (o gateway imprime com %s).
@@ -102,14 +118,8 @@ public:
         return r == ESP_OK;
     }
 
-    // Comando recebido do gateway (start/stop/pause/reset/dump).
-    bool hasCommand() const { return _newCommand; }
-    const char* getLastCommand() {
-        _newCommand = false;
-        // Copia do buffer publicado; o callback nunca escreve nele de novo
-        // até o comando seguinte.
-        return _cmdBuf[_cmdPronta];
-    }
+    // Fila de comandos compartilhada com o WebSocket (definida no .ino).
+    void setFilaComandos(FilaComandos* f) { _fila = f; }
 
     bool isInitialized() const { return _initOk; }
     bool lastSendOk()     const { return _lastSendOk; }
@@ -117,12 +127,7 @@ public:
 private:
     uint8_t  _gatewayMac[6] = ESPNOW_GATEWAY_MAC;
     bool     _initOk = false;
-    volatile bool _newCommand = false;
-    // Dois buffers de comando: o callback escrita em um enquanto o outro esta
-    // publicado para o loop (a leitura de 64 bytes nao seria atomica).
-    char     _cmdBuf[2][64] = {{0}, {0}};
-    uint8_t  _cmdEscrita = 0;
-    volatile uint8_t _cmdPronta = 0;
+    FilaComandos* _fila = nullptr;
     bool     _lastSendOk = false;
 
     // Callback de recepção: o gateway envia payload de texto.
@@ -134,32 +139,27 @@ private:
         EspNowLink* self = _instance;
         if (!self || !data) return;
 
-        char* cmd = self->_cmdBuf[self->_cmdEscrita];
-        int n = (len < (int)sizeof(self->_cmdBuf[0]) - 1) ? len : (int)sizeof(self->_cmdBuf[0]) - 1;
-        if (n <= 0) return;
-
-        // O gateway pode preencher o payload com zeros à direita: copia só até o
-        // primeiro terminador.
+        // O gateway pode preencher o payload com zeros a direita: copia so'
+        // ate o primeiro terminador. O buffer e' local ao callback; a fila
+        // faz a copia propria, entao nao ha estado compartilhado aqui.
+        char cmd[64];
+        int n = (len < (int)sizeof(cmd) - 1) ? len : (int)sizeof(cmd) - 1;
         int copy = 0;
         while (copy < n && data[copy] != '\0') copy++;
         memcpy(cmd, data, copy);
         cmd[copy] = '\0';
 
-        // Trim de espaços e quebras de linha à direita
-        int end = (int)strlen(cmd) - 1;
-        while (end >= 0 && (cmd[end] == ' ' || cmd[end] == '\r' ||
-                            cmd[end] == '\n')) {
-            cmd[end] = '\0';
-            end--;
-        }
-
-        // Duplo buffer: publica o buffer pronto trocando o indice (um byte,
-        // atômico). Quem consome nunca le um buffer que está sendo escrito.
-        self->_cmdPronta = self->_cmdEscrita;
-        self->_cmdEscrita = (uint8_t)((self->_cmdEscrita + 1) & 1u);
-        self->_newCommand = true;
         Serial.print(F("[ESPNOW] Comando recebido: "));
         Serial.println(cmd);
+
+        ComandoRemoto c;
+        if (self->_fila && comandoDeTexto(cmd, CANAL_ESPNOW, c)) {
+            self->_fila->registrar(c);
+        } else if (!self->_fila) {
+            Serial.println(F("[ESPNOW] Fila de comandos nao configurada."));
+        } else {
+            Serial.println(F("[ESPNOW] Comando desconhecido (ignorado)."));
+        }
     }
 
     // A assinatura do callback de envio mudou no ESP-IDF 5.5:
