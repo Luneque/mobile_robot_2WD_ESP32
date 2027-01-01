@@ -3,8 +3,8 @@
 ---
 
 > [!IMPORTANT]
-> **Versão ativa: Versão 5 (`firmware_robo2wd_v5/`), iniciada sobre a base funcional V4**
-> A versão anterior funcional, V4, está preservada em [`legacy/firmware_robo2wd_v4/`](../legacy/firmware_robo2wd_v4/) como referência de recuperação.
+> **Versão ativa: Versão 6 (`firmware_robo2wd_v6/`), iniciada sobre a V5 homologada**
+> A V5 homologada está preservada em [`legacy/firmware_robo2wd_v5/`](../legacy/firmware_robo2wd_v5/) e a V4 funcional em [`legacy/firmware_robo2wd_v4/`](../legacy/firmware_robo2wd_v4/) como referências de recuperação. A missão padrão da V6 é o mesmo quadrado validado na V5.
 
 ---
 
@@ -12,7 +12,7 @@
 
 Este projeto consiste em uma plataforma robótica móvel de tração diferencial (2WD) baseada no microcontrolador **ESP32-D0WD-V3**. O sistema executa trajetórias de alta precisão com realimentação em malha fechada (PID), perfil de velocidade trapezoidal, compensação de zona morta por feedforward e sincronismo dinâmico entre rodas (*cross-coupling*), integrado com uma IMU Bosch BMI160.
 
-A versão ativa do firmware (**Versão 5**, baseline funcional V4) opera com:
+A versão ativa do firmware (**Versão 6**, base V5 homologada) opera com:
 * **Conectividade Sem Fio e Telemetria em Tempo Real:** Wi-Fi Station, WebSocket Server com telemetria adaptativa (20 Hz em movimento / 2 Hz parado) e Dashboard Web embarcado em memória flash (servido em `http://robo.local/`), permitindo visualização de gráficos de alta frequência e disparo remoto sem cabos.
 * **Rede Fora do Laço de Controle:** a publicação de telemetria (WebSocket e ESP-NOW) e a transmissão do dump rodam em uma tarefa dedicada no core 0; o laço de controle apenas enfileira pacotes (`agendarTelemetria()`) e linhas de dump (`enfileirarDumpLinha()`, uma por vez, sem espera) e nunca bloqueia no enlace. Se a fila de telemetria encher, amostras de monitoração são descartadas - nunca se espera pelo peer; se a fila de dump encher, o `loop()` tenta a mesma linha no ciclo seguinte. Um mutex serializa o acesso ao servidor Web/WebSocket e o limite `MAX_WS_CLIENTS = 3` recusa clientes excedentes. Os comandos remotos de WebSocket e ESP-NOW entram em uma fila única (`fila_comandos.h`), com STOP em flag prioritária que limpa comandos pendentes anteriores; enquanto há dump ativo/pendente, `start`, `reta`, `pivo`, `reset` e novo `dump` são recusados.
 * **Gateway ESP-NOW:** Suporte a um microcontrolador auxiliar ESP32 para transmissão de telemetria sem necessidade de ponto de acesso Wi-Fi.
@@ -84,21 +84,22 @@ $$\text{PPR}_{\text{efetivo}} = 12 \text{ PPR} \times 90 \text{ (Redução)} \ti
 
 ---
 
-## 4. Arquitetura de Software da Versão 5 (baseline V4)
+## 4. Arquitetura de Software da Versão 6 (base V5 homologada)
 
-A estrutura ativa reside em [`firmware_robo2wd_v5/`](../firmware_robo2wd_v5/):
+A estrutura ativa reside em [`firmware_robo2wd_v6/`](../firmware_robo2wd_v6/):
 
 ### 4.1 Módulos do Sistema
-* **[`config.h`](../firmware_robo2wd_v5/config.h):** Centraliza pinos, limites de pulso do ESC ($1150\,\mu\text{s}$ a $1850\,\mu\text{s}$), parâmetros cinemáticos (roda de 66 mm), distâncias de rampa, parâmetros do WDT e ganhos de fusão com a IMU (`IMU_KP_YAW_RETA = 2.0`) e sincronismo cruzado (`K_SYNC = 0.15`).
-* **[`wifi_telemetry.h`](../firmware_robo2wd_v5/wifi_telemetry.h):** Driver de conectividade Wi-Fi Station, servidor WebSocket (porta 81) e servidor HTTP (porta 80). Contém o Dashboard Web embarcado em PROGMEM com gráficos Chart.js e visualizador 2D da trajetória em tempo real (HTML5 Canvas).
-* **[`imu_bmi160.h`](../firmware_robo2wd_v5/imu_bmi160.h):** Driver nativo I2C (100 kHz — mais tolerante a EMI dos motores que 400 kHz; o driver usa `Wire.setTimeOut(5)` para uma transação perdida não travar o laço) para a IMU Bosch BMI160. Fornece calibração estática de *bias* do giroscópio, leitura direta do eixo Z (giro horário = Yaw positivo) e integração de ângulo de guinada (*Yaw*). O firmware usa o delta real de yaw (`deltaYaw = yawAtual − g_yawStartSeg`, capturado no início de cada segmento) para correção de rumo em retas (`IMU_KP_YAW_RETA = 2.0`). No pivô, a IMU atua pelo critério de parada (`|deltaYaw| ≥ (ânguloAlvo − PIVO_ANTECIPACAO_GRAUS)`, corte em ~85° com antecipação calibrada de 5,7°) com guarda mínima de 200 ticks (`MIN_TICKS_PIVO`) para evitar disparos prematuros por resíduo de yaw; o sincronismo cruzado é feito apenas pelos encoders. O acelerômetro é inicializado pelo driver (ODR 100 Hz, ±2 g), mas não é lido pelo firmware — apenas o utilitário `diag_i2c_bmi160` faz a leitura.
-* **[`motor_control_mcpwm.h`](../firmware_robo2wd_v5/motor_control_mcpwm.h):** Gerador determinístico de PWM a 50 Hz com resolução de $1\,\mu\text{s}$ via timer de 1 MHz.
-* **[`encoder_reader_pcnt.h`](../firmware_robo2wd_v5/encoder_reader_pcnt.h):** Decodificador de pulsos com filtro anti-glitch de 1000 ns e filtro exponencial de velocidade (EMA).
-* **[`pid_controller.h`](../firmware_robo2wd_v5/pid_controller.h):** Controlador PID com anti-windup e feedforward proporcional à velocidade, obtido por interpolação da curva PWM×RPM medida em bancada (`diag_motor_curve`) e corrigido pelo fator de carga (`CURVA_FATOR_CARGA`).
-* **`telemetry_recorder.h`:** Gravador de telemetria em RAM (1700 amostras a 20 Hz, 85 s, 40 bytes por amostra), com resumos `SEG` por segmento (retas e pivôs) e dump por Serial (`d`) ou via WebSocket/ESP-NOW (`dump`). Permite testar o robô no solo sem cabo.
-* **`fila_comandos.h`:** Fila FIFO única de comandos remotos (WebSocket e ESP-NOW), com parser de texto comum (`comandoDeTexto`, nomes longos e atalhos, parâmetro para `vbat`), contador de descartes por overflow e flag dedicada de STOP. STOP é consumido antes da fila e limpa comandos anteriores; comandos posteriores permanecem. Código C++ puro, testado em `tests/native/test_fila_comandos.cpp`.
+* **[`config.h`](../firmware_robo2wd_v6/config.h):** Centraliza pinos, limites de pulso do ESC ($1150\,\mu\text{s}$ a $1850\,\mu\text{s}$), parâmetros cinemáticos (roda de 66 mm), distâncias de rampa, parâmetros do WDT e ganhos de fusão com a IMU (`IMU_KP_YAW_RETA = 2.0`) e sincronismo cruzado (`K_SYNC = 0.15`).
+* **[`wifi_telemetry.h`](../firmware_robo2wd_v6/wifi_telemetry.h):** Driver de conectividade Wi-Fi Station, servidor WebSocket (porta 81) e servidor HTTP (porta 80). Contém o Dashboard Web embarcado em PROGMEM com gráficos Chart.js e visualizador 2D da trajetória em tempo real (HTML5 Canvas).
+* **[`imu_bmi160.h`](../firmware_robo2wd_v6/imu_bmi160.h):** Driver nativo I2C (100 kHz — mais tolerante a EMI dos motores que 400 kHz; o driver usa `Wire.setTimeOut(5)` para uma transação perdida não travar o laço) para a IMU Bosch BMI160. Fornece calibração estática de *bias* do giroscópio, leitura direta do eixo Z (giro horário = Yaw positivo) e integração de ângulo de guinada (*Yaw*). O firmware usa o delta real de yaw (`deltaYaw = yawAtual − g_yawStartSeg`, capturado no início de cada segmento) para correção de rumo em retas (`IMU_KP_YAW_RETA = 2.0`). No pivô, a IMU atua pelo critério de parada (`|deltaYaw| ≥ (ânguloAlvo − PIVO_ANTECIPACAO_GRAUS)`, corte em ~85° com antecipação calibrada de 5,7°) com guarda mínima de 200 ticks (`MIN_TICKS_PIVO`) para evitar disparos prematuros por resíduo de yaw; o sincronismo cruzado é feito apenas pelos encoders. O acelerômetro é inicializado pelo driver (ODR 100 Hz, ±2 g), mas não é lido pelo firmware — apenas o utilitário `diag_i2c_bmi160` faz a leitura.
+* **[`motor_control_mcpwm.h`](../firmware_robo2wd_v6/motor_control_mcpwm.h):** Gerador determinístico de PWM a 50 Hz com resolução de $1\,\mu\text{s}$ via timer de 1 MHz.
+* **[`encoder_reader_pcnt.h`](../firmware_robo2wd_v6/encoder_reader_pcnt.h):** Decodificador de pulsos com filtro anti-glitch de 1000 ns e filtro exponencial de velocidade (EMA).
+* **[`pid_controller.h`](../firmware_robo2wd_v6/pid_controller.h):** Controlador PID com anti-windup e feedforward proporcional à velocidade, obtido por interpolação da curva PWM×RPM medida em bancada (`diag_motor_curve`) e corrigido pelo fator de carga (`CURVA_FATOR_CARGA`).
+* **`telemetry_recorder.h`:** Gravador de telemetria em RAM (1640 amostras a 20 Hz, ~82 s, 44 bytes por amostra), com resumos `SEG` por segmento (até 16, índice sequencial 1..16) e dump por Serial (`d`) ou via WebSocket/ESP-NOW (`dump`). Permite testar o robô no solo sem cabo.
+* **`missao.h`:** Modelo, parser e validação das missões parametrizáveis: 1 a 16 segmentos atômicos de reta (`R <mm> [sentido]`, 50–2000 mm) ou pivô (`P <graus> [sentido]`, 1–360°), sentido `+1`/`-1`. A missão padrão são 8 segmentos (4 × reta 500 mm + pivô 90° anti-horário), com flag interna `FECHAR_360` apenas no último pivô; missões arbitrárias não fecham 360° automaticamente. C++ puro, testado em `tests/native/test_missao.cpp`.
+* **`fila_comandos.h`:** Fila FIFO única de comandos remotos (WebSocket e ESP-NOW), com parser de texto comum (`comandoDeTexto`, nomes longos e atalhos, parâmetro para `vbat`/`missao_add`), contador de descartes por overflow e flag dedicada de STOP. STOP é consumido antes da fila e limpa comandos anteriores; comandos posteriores permanecem. Capacidade `CMD_FILA_MAX = 18` (limpar + 16 `missao_add` + `missao_run` em rajada). Código C++ puro, testado em `tests/native/test_fila_comandos.cpp`.
 * **`espnow_link.h`:** Enlace ESP-NOW com o gateway ESP32. Envia a telemetria em JSON (20 Hz em movimento / 2 Hz parado) e recebe comandos de texto, registrando-os na `FilaComandos` compartilhada. Compatível com ESP-IDF v4 e v5. O dump do gravador é devolvido pelo canal que recebeu o pedido, transmitido pela tarefa de rede.
-* **`firmware_robo2wd_v5.ino`:** Máquina de estados não-bloqueante (`ESTADO_AGUARDO_INICIO`, `ESTADO_EXECUTANDO_TRAJETORIA`, `ESTADO_CONCLUIDO`, `ESTADO_EMERGENCIA`), perfil trapezoidal, fusão sensorial IMU + Encoders e dispatch centralizado de comandos.
+* **`firmware_robo2wd_v6.ino`:** Máquina de estados não-bloqueante (`ESTADO_AGUARDO_INICIO`, `ESTADO_EXECUTANDO_TRAJETORIA`, `ESTADO_CONCLUIDO`, `ESTADO_EMERGENCIA`), perfil trapezoidal, fusão sensorial IMU + Encoders e dispatch centralizado de comandos.
 
 ### 4.2 Dinâmica do Perfil Trapezoidal
 * **Reta (500 mm nominais):**
@@ -113,7 +114,7 @@ A estrutura ativa reside em [`firmware_robo2wd_v5/`](../firmware_robo2wd_v5/):
 
 ---
 
-## 5. Guia Rápido de Operação e Comandos (Versão 5)
+## 5. Guia Rápido de Operação e Comandos (Versão 6)
 
 ### 5.1 Operação Sem Fio pelo Navegador (Recomendado)
 
@@ -125,11 +126,16 @@ A estrutura ativa reside em [`firmware_robo2wd_v5/`](../firmware_robo2wd_v5/):
 4. No PC ou celular na mesma rede, abra:
    * **`http://robo.local/`** (ou o IP atribuído, ex: `http://192.168.1.102/`).
 5. O painel exibirá:
-   * **Mapa 2D da Trajetória:** Sobreposição do quadrado ideal de 500×500 mm (azul tracejado) com o rastro real do robô (verde contínuo), marcador do robô e vetor de direção atualizados em tempo real (20 Hz no movimento). O rastro é integrado com o **rumo real** (`yawReal` = corte + inércia de frenagem), e não com o rumo congelado no corte — sem isso o traçado sai torto ~5° por pivô. Inclui coordenadas instantâneas $(X, Y)$ em mm e ângulo $\theta$ em graus, além de botão para reset manual do rastro.
-   * **Gráficos em Tempo Real:** RPM (Esquerda/Direita), Yaw (graus) e pulsos de PWM ($\mu\text{s}$).
-6. Posicione o robô no solo e clique no botão verde **START** para iniciar a trajetória quadrada.
-7. A qualquer momento, clique em **⏹ STOP** no dashboard para interromper o movimento (o botão existe desde 23/11/2026; antes só `stop` por WebSocket/ESP-NOW).
-8. Ao término, clique em **DOWNLOAD CSV** no dashboard para salvar o registro completo dos dados da corrida.
+   * **Barra superior de telemetria/comandos:** estado/conexão/segmento, **START predefinido**, **START missão do usuário**, um único **STOP**, diagnósticos (Reta 500, Reta 500 ré, Pivô 90, Pivô 360, Pivô 360 horário), **Download CSV** e **Dump RAM**.
+   * **Dois mapas lado a lado** (empilhados no celular), com o mapa inativo apagado e apenas o mapa em uso desenhando o rastro real (verde) e o robô (laranja). O rastro é integrado com o **rumo real** (`yawReal` = corte + inércia de frenagem), relativo ao yaw capturado no início da execução, e ambos os mapas mostram o caminho esperado em azul tracejado.
+     * **Mapa predefinido:** seletor de trajeto com Quadrado 500, Retângulo 500×300, Triângulo equilátero 500, Losango e Ida e volta 500. Mantém a janela do quadrado V5 e a pose inicial (500, 0) rumo +Y. O quadrado usa `missao_default` (preserva `FECHAR_360`); os demais presets são missões arbitrárias.
+     * **Mapa de waypoints:** área −500…+500 mm com o robô no centro (0,0) rumo +Y. Cada clique adiciona um waypoint, compilado em pivô pelo menor arco + reta (máx. 16 segmentos; retas ≥ 50 mm). Há opção de pivô final (volta ao rumo +Y), fechar no início, limpar waypoints e reset do rastro.
+   * **Editor de Missão:** Campo sincronizado com os waypoints, uma linha por segmento (`R 500`, `P 90`, `R -500`, `P -90`; comentários com `#` ou `//`), botões **Aplicar texto**, **Ler do robô** (`missao_get` paginado) e **Importar .txt** (lido no navegador). O START envia `missao_limpar` + `missao_add` + `missao_run` aguardando cada `ACK`; o START predefinido do quadrado envia `missao_default` + `missao_run`. O protocolo também aceita `missao_*` pelo ESP-NOW/gateway.
+   * **Diagnóstico e posição:** card abaixo dos mapas com coordenadas X/Y/θ e dados de rumo IMU × odometria, inércia, divergências, bias e bateria. Diagnósticos usam missão temporária no firmware, limpam o rastro e não desenham o ideal da missão no mapa ativo.
+   * **Gráficos em Tempo Real:** RPM (Esquerda/Direita), Yaw (graus) e pulsos de PWM ($\mu\text{s}$), com zoom horizontal.
+6. Posicione o robô no solo na pose inicial do mapa escolhido (mapa predefinido: (500, 0) rumo +Y; mapa de waypoints: centro (0,0) rumo +Y) e clique no **START** correspondente (predefinido ou missão do usuário).
+7. A qualquer momento, clique em **■ STOP** no dashboard para interromper o movimento (o botão existe desde 23/11/2026; antes só `stop` por WebSocket/ESP-NOW).
+8. Ao término, clique em **Download CSV** no dashboard para salvar o registro completo dos dados da corrida.
 
 ### 5.2 Operação Local via Cabo Serial (Fallback de Bancada)
 1. Conecte o robô via USB (`COM9`) e abra o monitor serial em **115200 baud**.
@@ -138,9 +144,9 @@ A estrutura ativa reside em [`firmware_robo2wd_v5/`](../firmware_robo2wd_v5/):
    * O *timeout* automático de 5 s só dispara quando o Wi-Fi **não** está conectado; com Wi-Fi ativo, o início é remoto.
 
 ### 5.3 Gravação e Leitura de Telemetria em Solo (sem cabo)
-O robô grava telemetria em RAM a 20 Hz (1700 amostras, 85 s) — ideal para teste no solo, onde o cabo não pode ficar conectado.
+O robô grava telemetria em RAM a 20 Hz (1640 amostras, ~82 s) — ideal para teste no solo, onde o cabo não pode ficar conectado.
 
-1. **Iniciar a trajetória:** botão **START** no dashboard, ou `start` via WebSocket/ESP-NOW.
+1. **Iniciar a trajetória:** botão **START** (predefinido ou missão do usuário) no dashboard, ou `start` via WebSocket/ESP-NOW.
 2. **Despejar o buffer:** envie `dump` pelo dashboard, por um dos scripts abaixo, ou `d` na serial.
 3. **Capturar (robô sem cabo, via Wi-Fi):**
    ```
@@ -181,14 +187,14 @@ O **dump do gravador é o registro de referência** do teste no solo; os demais 
 
 ## 6. Procedimento de Compilação e Gravação
 
-### 6.1 Compilação da Versão 5
+### 6.1 Compilação da Versão 6
 ```powershell
 $cli = "C:\Program Files\Arduino IDE\resources\app\lib\backend\resources\arduino-cli.exe"
 $cfg = "$env:LOCALAPPDATA\arduino2wd\arduino-cli.yaml"
-& $cli compile --config-file $cfg --fqbn esp32:esp32:esp32 --export-binaries .\firmware_robo2wd_v5
+& $cli compile --config-file $cfg --fqbn esp32:esp32:esp32 --export-binaries .\firmware_robo2wd_v6
 ```
 
-**Ambiente usado na compilação V5 (18/12/2026):** Arduino CLI 1.6.0, instalado
+**Ambiente usado na compilação V6 (31/12/2026):** Arduino CLI 1.6.0, instalado
 com o Arduino IDE, core ESP32 3.1.2, biblioteca WebSockets 2.7.2 e ArduinoJson
 7.4.3. A configuração local do CLI fica em
 `C:\Users\luneq\AppData\Local\arduino2wd\arduino-cli.yaml`; ela aponta as
@@ -207,12 +213,12 @@ bibliotecas para `arduino2wd-user\libraries`.
 ```powershell
 $cli = "C:\Program Files\Arduino IDE\resources\app\lib\backend\resources\arduino-cli.exe"
 $cfg = "$env:LOCALAPPDATA\arduino2wd\arduino-cli.yaml"
-& $cli upload --config-file $cfg --fqbn esp32:esp32:esp32 --port COM4 .\firmware_robo2wd_v5
+& $cli upload --config-file $cfg --fqbn esp32:esp32:esp32 --port COM4 .\firmware_robo2wd_v6
 ```
 
 ## 2.1 Particionamento da flash (4 MB)
 
-Esquema sob medida em `firmware_robo2wd_v5/partitions.csv` (o Arduino copia o
+Esquema sob medida em `firmware_robo2wd_v6/partitions.csv` (o Arduino copia o
 CSV do sketch por cima do `default.csv`). Gravado no chip em 23/11/2026.
 
 | Partição | Tipo | Offset | Tamanho | Uso |
@@ -241,7 +247,7 @@ para o chip é o `partitions.bin`), mas para o número correto:
 
 ```bash
 arduino-cli compile --fqbn esp32:esp32:esp32 \
-  --build-property upload.maximum_size=3932160 firmware_robo2wd_v5
+  --build-property upload.maximum_size=3932160 firmware_robo2wd_v6
 # Sketch uses 1148411 bytes (29%) of program storage space. Maximum is 3932160 bytes.
 ```
 

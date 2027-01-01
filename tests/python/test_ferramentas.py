@@ -28,7 +28,7 @@ import gateway_espnow          # noqa: E402
 import robo_ws_logger          # noqa: E402
 
 FIXTURE = RAIZ / "tests" / "fixtures" / "dump_exemplo.txt"
-FIRMWARE = RAIZ / "firmware_robo2wd_v5"
+FIRMWARE = RAIZ / "firmware_robo2wd_v6"
 
 
 class TestReplayDump(unittest.TestCase):
@@ -204,7 +204,7 @@ class TestConsistenciaDeFormato(unittest.TestCase):
         src = (FIRMWARE / "wifi_telemetry.h").read_text(encoding="utf-8")
         self.assertIn('doc["yawAbs"]', src, "firmware não emite mais yawAbs no WebSocket")
         # No .ino o JSON e montado com aspas escapadas: \"yawAbs\"
-        ino = (FIRMWARE / "firmware_robo2wd_v5.ino").read_text(encoding="utf-8")
+        ino = (FIRMWARE / "firmware_robo2wd_v6.ino").read_text(encoding="utf-8")
         self.assertIn('yawAbs', ino, "firmware não envia mais o rumo global no ESP-NOW")
         self.assertIn('pkt.yawAbs', ino, "pacote de telemetria sem o rumo global")
 
@@ -317,7 +317,7 @@ class TestDashboardJS(unittest.TestCase):
         # Item 9: comandos WS e ESP-NOW entram na mesma FilaComandos; STOP tem
         # flag dedicada (nao depende de espaco na fila) e limpa o que veio antes.
         src = (FIRMWARE / "wifi_telemetry.h").read_text(encoding="utf-8")
-        ino = (FIRMWARE / "firmware_robo2wd_v5.ino").read_text(encoding="utf-8")
+        ino = (FIRMWARE / "firmware_robo2wd_v6.ino").read_text(encoding="utf-8")
         fila = (FIRMWARE / "fila_comandos.h").read_text(encoding="utf-8")
         self.assertIn("comandoDeTexto(msg, CANAL_WS, cmd)", src)
         self.assertIn("_filaCmd->registrar(cmd)", src)
@@ -332,7 +332,7 @@ class TestDashboardJS(unittest.TestCase):
     def test_dump_remoto_nao_escreve_no_ws_pelo_loop(self):
         # Item 9: o loop so enfileira linhas de dump; a tarefa de rede e' a
         # unica dona do WebSocket/ESP-NOW.
-        ino = (FIRMWARE / "firmware_robo2wd_v5.ino").read_text(encoding="utf-8")
+        ino = (FIRMWARE / "firmware_robo2wd_v6.ino").read_text(encoding="utf-8")
         self.assertNotIn("wirelessTelem.sendRaw", ino)
         self.assertIn("wirelessTelem.enfileirarDumpLinha", ino)
         self.assertIn("processarDumpRemoto", ino)
@@ -363,7 +363,7 @@ class TestDashboardJS(unittest.TestCase):
 
     def test_dashboard_tem_reta_diagnostica_em_re(self):
         html = (FIRMWARE / "wifi_telemetry.h").read_text(encoding="utf-8")
-        ino = (FIRMWARE / "firmware_robo2wd_v5.ino").read_text(encoding="utf-8")
+        ino = (FIRMWARE / "firmware_robo2wd_v6.ino").read_text(encoding="utf-8")
         fila = (FIRMWARE / "fila_comandos.h").read_text(encoding="utf-8")
         self.assertIn('id="btnRetaRe"', html)
         self.assertIn("sendCmd('b')", html)
@@ -411,7 +411,7 @@ class TestEspNowLimitesEGateway(unittest.TestCase):
         # JSON grande demais era cortado em 249 bytes e virava JSON invalido
         # no gateway (CSV vazio). O firmware precisa ter o fallback reduzido
         # e o enlace nao pode mais truncar silenciosamente.
-        ino = (FIRMWARE / "firmware_robo2wd_v5.ino").read_text(encoding="utf-8")
+        ino = (FIRMWARE / "firmware_robo2wd_v6.ino").read_text(encoding="utf-8")
         link = (FIRMWARE / "espnow_link.h").read_text(encoding="utf-8")
         self.assertIn("ESPNOW_MAX_PAYLOAD - 1", ino)
         self.assertIn("if (n > 0 && n > LIMITE)", ino)
@@ -431,7 +431,7 @@ class TestEspNowLimitesEGateway(unittest.TestCase):
         # Item 3 da analise de 30/12/2026: filtro complementar sai do modo
         # sombra e o erro de rumo da reta passa a usar o rumo fundido.
         config = (FIRMWARE / "config.h").read_text(encoding="utf-8")
-        ino = (FIRMWARE / "firmware_robo2wd_v5.ino").read_text(encoding="utf-8")
+        ino = (FIRMWARE / "firmware_robo2wd_v6.ino").read_text(encoding="utf-8")
         self.assertRegex(config, r"#define\s+FUSAO_SENSORIAL_ATIVA\s+1\b")
         self.assertIn("g_yawStartGlobal = yawGlobalAtivo()", ino)
         self.assertIn("normalizarAngulo180(yawGlobalAtivo() - g_yawStartGlobal)", ino)

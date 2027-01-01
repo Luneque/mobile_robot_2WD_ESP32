@@ -13,6 +13,8 @@ Uso:
 Comandos aceitos no stdin:
     start | stop | pause | reset | dump
     reta | retare | pivo | pivo360 | pivo360r | vbat <tensao>
+    missao_default | missao_limpar | missao_run | missao_get
+    missao_add <r|p> <valor> [sentido]
     sair
 
 O dump é salvo em "<csv>_dump.txt" (ex.: telemetria_espnow_dump.txt), no mesmo
@@ -48,6 +50,7 @@ CABECALHO_CSV = [
 COMANDOS_SIMPLES = {
     "start", "stop", "pause", "reset", "dump",
     "reta", "retare", "pivo", "pivo360", "pivo360r",
+    "missao_default", "missao_limpar", "missao_run", "missao_get",
 }
 
 
@@ -118,7 +121,11 @@ class GatewayPonte:
 
     @staticmethod
     def _comando_valido(cmd: str) -> bool:
-        return cmd in COMANDOS_SIMPLES or cmd.startswith("vbat ")
+        return (
+            cmd in COMANDOS_SIMPLES
+            or cmd.startswith("vbat ")
+            or cmd.startswith("missao_add ")
+        )
 
     def _teclado(self, ser_holder: dict):
         """Lê comandos do stdin em thread separada."""
@@ -203,10 +210,16 @@ class GatewayPonte:
         if eh_linha_de_dump(payload):
             self._gravar_dump(payload)
             return
+        if payload.startswith("ACK:"):
+            print(f"[robo] {payload}")
+            return
         try:
             dados = json.loads(payload)
         except json.JSONDecodeError:
             print(f"[aviso] TELEM inválido: {payload[:80]}")
+            return
+        if isinstance(dados, dict) and dados.get("m") == "missao":
+            print(f"[missao] {payload}")
             return
         self._gravar_csv(dados)
 

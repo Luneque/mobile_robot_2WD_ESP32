@@ -941,3 +941,30 @@ no solo de cada item fica pendente de reconectar o robo.
   - Demais parametros (fusao, integral de rumo, fechamento do 4o pivo)
     aparentam estar adequados; nenhuma outra calibracao e' necessaria.
 - **Logs:** `robo_monitor/logs/quadrado_ws_20261231_142100/`.
+
+### Versao 6: missoes parametrizaveis e dashboard reestruturado (31/12/2026 - 01/01/2027)
+
+- **Estrutura:** a V5 homologada foi preservada em `legacy/firmware_robo2wd_v5/`
+  e o desenvolvimento ativo passou para `firmware_robo2wd_v6/`, mantendo o core
+  obrigatorio `esp32:esp32@3.1.2`.
+- **Firmware V6 (item 5):** `missao.h` com 1 a 16 segmentos (`R` 50-2000 mm,
+  `P` 1-360 graus, sentido +1/-1), missoes parametrizaveis com comandos
+  `missao_default`/`missao_limpar`/`missao_add`/`missao_run`/`missao_get`
+  (ACK e paginacao), FSM generalizada, diagnosticos como missao temporaria,
+  `REC_SEG_MAX = 16` e `REC_MAX_SAMPLES = 1640` para caber em `.dram0.bss`.
+  Missao padrao mantem o quadrado da V5 com `FECHAR_360` no ultimo pivo.
+- **Dashboard V6:** dois mapas lado a lado (trajeto predefinido com 5 presets
+  e mapa de waypoints em -500..+500 mm), apenas o mapa ativo com rastro/robo,
+  START predefinido + START missao + STOP unico, envio sequenciado por ACK,
+  editor texto/waypoints sincronizado com importacao `.txt`, pivo final
+  opcional, diagnosticos no ultimo mapa ativo sem ideal e card separado de
+  diagnostico/posicao. O rastro usa `yawReal` relativo ao yaw capturado no
+  inicio da execucao.
+- **Verificacao automatica:** 48 testes Python verdes (sem skips), 6 suites
+  nativas verdes e compilacao `esp32:esp32@3.1.2` com 1.195.208 B de flash
+  (91%) e 124.496 B de RAM (37%).
+- **Gravacao e testes (01/01/2027):** firmware gravado na COM4; boot verificado
+  (IMU BMI160 bias +0,013 graus/s, Wi-Fi 192.168.0.103, HTTP/WS ativos, ESC
+  armado, missao padrao de 8 segmentos). O dashboard novo foi confirmado via
+  HTTP. O operador realizou varios testes de campo no robo e relatou que tudo
+  funcionou como esperado; novos testes conjuntos serao feitos no futuro.

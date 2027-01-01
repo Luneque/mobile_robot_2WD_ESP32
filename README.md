@@ -1,14 +1,14 @@
-# Plataforma Robótica Diferencial 2WD — ESP32 (Versão 5)
+# Plataforma Robótica Diferencial 2WD — ESP32 (Versão 6)
 
 Este repositório contém o firmware embarcado, as ferramentas de diagnóstico, monitoramento sem fio e a documentação de engenharia para um robô móvel de tração diferencial (2WD) baseado no microcontrolador **ESP32-D0WD-V3**.
 
-O sistema executa com extrema repetibilidade e controle em malha fechada uma trajetória de teste quadrada fechada (500 mm por lado com curvas de 90° em pivô central orientadas por IMU), agora com **telemetria bidirecional em tempo real via Wi-Fi/WebSocket**, **dashboard web embarcado** e **ponte ESP-NOW para ESP32**.
+O sistema executa com extrema repetibilidade e controle em malha fechada trajetórias formadas por segmentos de reta (mm) e pivô (graus) orientados por IMU — com o quadrado fechado de 500 mm por lado e pivôs de 90° como missão padrão —, agora com **telemetria bidirecional em tempo real via Wi-Fi/WebSocket**, **dashboard web embarcado** e **ponte ESP-NOW para ESP32**.
 
 ---
 
 > [!IMPORTANT]
-> **Versão ativa: `firmware_robo2wd_v5/` (em desenvolvimento, baseada na V4 homologada)**
-> A V4 funcional foi preservada em [`legacy/firmware_robo2wd_v4/`](legacy/firmware_robo2wd_v4/). A V5 começa como cópia dessa base validada; mudanças futuras devem ocorrer apenas na pasta V5.
+> **Versão ativa: `firmware_robo2wd_v6/` (em desenvolvimento, baseada na V5 homologada)**
+> A V5 homologada foi preservada em [`legacy/firmware_robo2wd_v5/`](legacy/firmware_robo2wd_v5/) e a V4 funcional em [`legacy/firmware_robo2wd_v4/`](legacy/firmware_robo2wd_v4/). Mudanças futuras devem ocorrer apenas na pasta V6; o comportamento padrão (quadrado) permanece idêntico ao validado na V5.
 > As implementações anteriores (V1 por software, V2 bloqueante e V3 com fio/serial) foram preservadas na pasta [`legacy/`](legacy/) para histórico de engenharia.
 
 ---
@@ -42,17 +42,18 @@ O sistema executa com extrema repetibilidade e controle em malha fechada uma tra
 
 ```
 Teste_car_0/
-├── firmware_robo2wd_v5/       # [ATIVA] Desenvolvimento da Versão 5
+├── firmware_robo2wd_v6/       # [ATIVA] Desenvolvimento da Versão 6
 │   ├── config.h               # Cinemática, ganhos, limites, Wi-Fi e portas de rede
 │   ├── secrets.h              # Credenciais de rede local (ignorado pelo git)
 │   ├── wifi_telemetry.h       # Driver Wi-Fi, servidor WebSocket e Dashboard HTML PROGMEM
 │   ├── fila_comandos.h        # Fila única de comandos remotos (WS + ESP-NOW), STOP prioritário
+│   ├── missao.h               # Modelo, parser e validação das missões parametrizáveis (1..16 segmentos)
 │   ├── motor_control_mcpwm.h  # Driver MCPWM (1 MHz, 50 Hz, 1 us)
 │   ├── encoder_reader_pcnt.h  # Driver PCNT (Quadratura 4x + Filtro EMA)
 │   ├── imu_bmi160.h           # Driver I2C nativo para IMU Bosch BMI160
 │   ├── pid_controller.h       # PID com feedforward por velocidade e Anti-Windup
 │   ├── telemetry_recorder.h   # Gravador de telemetria em RAM (dump serial/WebSocket)
-│   └── firmware_robo2wd_v5.ino# Firmware V5, iniciado a partir da base V4
+│   └── firmware_robo2wd_v6.ino# Firmware V6 (FSM sobre missões; default = quadrado da V5)
 ├── gateway_espnow/            # [GATEWAY] Firmware do gateway ESP32 (Ponte ESP-NOW <-> USB)
 │   └── gateway_espnow.ino
 ├── robo_monitor/              # [FERRAMENTAS PC] Scripts de recepção e análise de dados
@@ -66,7 +67,8 @@ Teste_car_0/
 │   ├── firmware_robo2wd/      # Versão 1: LEDC + Interrupções de software (ISRs)
 │   ├── firmware_robo2wd_v2/   # Versão 2: MCPWM + PCNT em loops bloqueantes
 │   ├── firmware_robo2wd_v3/   # Versão 3: FSM + Perfil Trapezoidal + IMU (com fio/serial)
-│   └── firmware_robo2wd_v4/   # Versão 4: baseline funcional com Wi-Fi/dashboard
+│   ├── firmware_robo2wd_v4/   # Versão 4: baseline funcional com Wi-Fi/dashboard
+│   └── firmware_robo2wd_v5/   # Versão 5 homologada (última baseline de solo)
 ├── diagnosticos/              # Utilitários de diagnóstico e calibração em bancada
 │   ├── diag_pcnt/             # Diagnóstico e calibração de encoders em hardware
 │   ├── diag_i2c_bmi160/       # Diagnóstico I2C e leitura da IMU BMI160
@@ -75,7 +77,8 @@ Teste_car_0/
 │   └── diag_encoders/         # [LEGADO V1] Teste de encoders (pinout GPIO 23/22)
 └── docs/                      # Documentação técnica e de engenharia
     ├── FSD.md                 # Especificação funcional herdada da V4 (v4.0.0)
-    ├── INICIO_V5.md           # Estado inicial e critérios de referência da V5
+    ├── INICIO_V6.md           # Estado inicial e critérios de referência da V6
+    ├── INICIO_V5.md           # Estado histórico da V5 homologada
     ├── MANUAL_TECNICO.md      # Manual completo de pinagem, cinemática, operação e compilação
     ├── ROTEIRO_ESPNOW.md      # Validação da ponte robô <-> gateway ESP32
     ├── REVISAO_ENGENHARIA.md  # Auditoria de código × doc e plano de melhorias
@@ -102,12 +105,37 @@ Teste_car_0/
 
 ## 📖 Documentação Completa
 
-* 📄 **[Estado inicial da V5](docs/INICIO_V5.md)**
+* 📄 **[Estado inicial da V6](docs/INICIO_V6.md)**
+* 📄 **[Estado histórico da V5](docs/INICIO_V5.md)**
+* 📄 **[Plano das missões parametrizáveis](docs/PLANO_ITEM_5_MISSOES_PARAMETRIZAVEIS.md)**
+* 📄 **[Plano e estado do novo monitor de telemetria](docs/PLANO_MONITOR.md)**
 * 📄 **[Manual Técnico e de Operação](docs/MANUAL_TECNICO.md)**
 * 📄 **[Especificação Funcional da V4 (histórica)](docs/FSD.md)**
 * 📄 **[Roteiro de Validação do Enlace ESP-NOW](docs/ROTEIRO_ESPNOW.md)**
 * 📄 **[Diário de Engenharia](docs/DIARIO_ENGENHARIA.md)**
 * 📄 **[Revisão de Engenharia da V4](docs/REVISAO_ENGENHARIA.md)**
+
+## Atualizações Recentes (01/01/2027 — dashboard V6 reestruturado)
+
+- **Dois mapas lado a lado:** trajeto predefinido (seletor com Quadrado 500, Retângulo 500×300, Triângulo equilátero 500, Losango e Ida e volta 500) e missão do usuário por waypoints clicáveis (−500…+500 mm, robô no centro). O mapa inativo fica apagado; rastro e robô só aparecem no mapa em uso.
+- **Novos comandos na barra superior:** START predefinido, START missão do usuário e um único STOP; diagnósticos e download/dump mantidos. Envio de missão aguarda os ACKs antes de `missao_run`; o quadrado padrão usa `missao_default` + `missao_run` (mantém `FECHAR_360`).
+- **Editor sincronizado:** texto `R/P` ↔ waypoints, pivô final opcional, fechar no início e importação de arquivo `.txt` pelo navegador. Dados de diagnóstico/posição foram para um card próprio abaixo dos mapas.
+- **Verificação:** 48 testes Python verdes (sem skips), 6 suítes nativas verdes e compilação no core `esp32:esp32@3.1.2` com **1.195.208 B de flash (91%)** e **124.496 B de RAM (37%)**. Firmware gravado na COM4 em 01/01/2027 (boot verificado) e testado pelo operador no campo com resultado positivo. Detalhes em [`docs/PLANO_MONITOR.md`](docs/PLANO_MONITOR.md) e [`docs/INICIO_V6.md`](docs/INICIO_V6.md).
+
+## Atualizações Recentes (31/12/2026 — V6: missões parametrizáveis, item 5)
+
+### Firmware
+- **Missões parametrizáveis (`missao.h`):** 1 a 16 segmentos atômicos de reta (`R <mm> [sentido]`, 50–2000 mm) ou pivô (`P <graus> [sentido]`, 1–360°), com sentido `+1`/`-1` e validação estrita; parser, serialização e testes nativos próprios (`tests/native/test_missao.cpp`).
+- **Missão padrão idêntica à V5:** 8 segmentos (4 × reta 500 mm + pivô 90° anti-horário), com flag interna `FECHAR_360` apenas no último pivô; missões arbitrárias não fecham 360° automaticamente.
+- **Comandos remotos:** `missao_default`, `missao_limpar`, `missao_add <r|p> <valor> [sentido]`, `missao_run` e `missao_get` (JSON paginado em até 3 segmentos por linha, via fila de dump), aceitos por WebSocket e ESP-NOW e reconhecidos pelo gateway. ACKs curtos (`ACK:<cmd>:ok|erro:<motivo>`) retornam pelo canal de origem.
+- **FSM generalizada:** executa qualquer missão (inclusive início por pivô ou segmentos consecutivos do mesmo tipo); os diagnósticos `reta`/`retare`/`pivo`/`pivo360`/`pivo360r` usam uma execução temporária de 1 segmento sem alterar a missão ativa/rascunho.
+- **Contratos atualizados:** `sd` é o índice sequencial do segmento (`1..N`, `of=N`); `REC_SEG_MAX = 16`; `CMD_FILA_MAX = 18` (comporta `missao_limpar` + 16 `missao_add` + `missao_run` em rajada); `CMD_PARAM_MAX = 20`.
+- **Dashboard:** editor de missão (uma linha por segmento), botões Enviar/Executar/Ler/Padrão, parser JS testado, `missao_get` paginado e mapa ideal gerado a partir da missão ativa (para o quadrado padrão, os vértices e a janela do mapa são os mesmos de antes).
+- **DRAM:** para caber em `.dram0.bss` no core `esp32:esp32@3.1.2`, `MissaoSeg` foi compactada para 8 B, a execução usa estado de diagnóstico mínimo em vez de uma terceira missão, e `REC_MAX_SAMPLES` passou de 1660 para 1640 (20 × 44 B = 880 B; ~82 s a 20 Hz).
+
+### Compilação e testes (31/12/2026)
+- Core obrigatório `esp32:esp32@3.1.2`: **1.176.712 B de flash (89%)** e **124.496 B de RAM global (37%)**; sem gravação nem teste de movimento nesta etapa.
+- **6 suítes nativas** (`test_cinematica`, `test_pivo`, `test_recorder`, `test_fusao`, `test_fila_comandos`, `test_missao`) e **42 testes Python** verdes (sem skips; os testes de dashboard usam o Node embarcado do Hermes quando o `node` do PATH é um shim).
 
 ## Atualizações Recentes (30/12/2026 — item 9: telemetria e comandos)
 

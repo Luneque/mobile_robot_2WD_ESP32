@@ -28,9 +28,12 @@ robo_monitor/*.log
 # Credenciais Wi-Fi (nunca commitar!)
 **/secrets.h
 
-# Logs de telemetria
-robo_monitor/logs/*.csv
-robo_monitor/logs/*.txt
+# Logs de telemetria (dados de campo nao versionados; mantem apenas .gitkeep)
+robo_monitor/logs/*
+!robo_monitor/logs/.gitkeep
+
+# Configuracao local do Obsidian
+docs/.obsidian/
 
 # Cache do Python (testes e ferramentas)
 __pycache__/

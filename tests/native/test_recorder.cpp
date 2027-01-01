@@ -126,6 +126,22 @@ int main() {
     CHECK(ns2 > 0 && strstr(seg2, "SEG,3100,2,pivo,3000,3100,3100,") != NULL,
           "resumo de pivô deve usar o tipo correto");
 
+    // Missao de 16 segmentos: o ring precisa guardar todos sem overflow.
+    rec.clear();
+    for (uint8_t i = 0; i < 16; i++) {
+        rec.iniciarSegmento(4000 + i * 10, (uint8_t)(i + 1), (uint8_t)(i % 2));
+        rec.registrarCorte(4005 + i * 10, 100 + i, 100 + i, 10.0f);
+        rec.finalizarSegmento(4010 + i * 10, 110 + i, 110 + i, 11.0f, 7.80f, 0);
+    }
+    CHECK(REC_SEG_MAX == 16, "REC_SEG_MAX deve ser 16");
+    CHECK(rec.resumoCount() == 16, "16 resumos guardados");
+    CHECK(!rec.resumoOverflow(), "sem overflow com 16 segmentos");
+    CHECK(rec.dumpResumoLinha(15, seg, sizeof(seg)) > 0 &&
+          strstr(seg, "SEG,4160,16,pivo,") != NULL,
+          "16o resumo com indice sequencial 16");
+    CHECK(rec.dumpResumoLinha(16, seg, sizeof(seg)) == 0,
+          "posicao 16 nao existe");
+
     printf("test_recorder: %d falhas\n", falhas);
     return falhas == 0 ? 0 : 1;
 }

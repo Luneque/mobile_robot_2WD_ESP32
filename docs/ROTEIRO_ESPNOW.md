@@ -41,7 +41,7 @@ DBG:Gateway pronto. Aguardando dados...
 ```
 
 5. Anote o **MAC**. Se quiser endereçamento dedicado (recomendado), cole-o em
-   `firmware_robo2wd_v5/config.h`:
+   `firmware_robo2wd_v6/config.h`:
 
 ```cpp
 #define ESPNOW_GATEWAY_MAC   {0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF}

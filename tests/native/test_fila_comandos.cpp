@@ -32,6 +32,13 @@ int main() {
     CHECK(comandoDeTexto("v 7.95  ", CANAL_WS, c) && c.tipo == 'v' &&
           strcmp(c.param, "7.95") == 0, "atalho v e trim a direita");
     CHECK(comandoDeTexto("pivo360r", CANAL_WS, c) && c.tipo == 'w', "pivo360r -> 'w'");
+    CHECK(comandoDeTexto("missao_default", CANAL_WS, c) && c.tipo == 'm', "missao_default -> 'm'");
+    CHECK(comandoDeTexto("missao_limpar", CANAL_WS, c) && c.tipo == 'l', "missao_limpar -> 'l'");
+    CHECK(comandoDeTexto("missao_add r 500 1", CANAL_WS, c) && c.tipo == 'a' &&
+          strcmp(c.param, "r 500 1") == 0, "missao_add preserva o parametro");
+    CHECK(comandoDeTexto("missao_run", CANAL_WS, c) && c.tipo == 'u', "missao_run -> 'u'");
+    CHECK(comandoDeTexto("missao_get", CANAL_ESPNOW, c) && c.tipo == 'i' &&
+          c.canal == CANAL_ESPNOW, "missao_get -> 'i' no canal ESP-NOW");
     CHECK(!comandoDeTexto("comando_inexistente", CANAL_WS, c),
           "comando desconhecido deve ser rejeitado");
     CHECK(!comandoDeTexto("", CANAL_WS, c), "mensagem vazia deve ser rejeitada");
@@ -99,6 +106,16 @@ int main() {
           "parser aceita parametro longo");
     CHECK(strlen(g.param) == CMD_PARAM_MAX - 1 && g.param[CMD_PARAM_MAX - 1] == '\0',
           "parametro truncado no maximo e terminado");
+
+    // 8) Capacidade comporta limpar + 16 missao_add + run em rajada.
+    CHECK(CMD_FILA_MAX >= 18, "fila comporta missao completa em rajada");
+    f.limpar();
+    for (int i = 0; i < 18; i++) {
+        ComandoRemoto x = cmd(i == 0 ? 'l' : (i == 17 ? 'u' : 'a'),
+                              CANAL_WS, "r 500 1");
+        CHECK(f.registrar(x), "enfileira missao em rajada");
+    }
+    CHECK(f.tamanho() == 18, "18 comandos de missao na fila");
 
     printf("test_fila_comandos: %d falhas\n", falhas);
     return falhas == 0 ? 0 : 1;
